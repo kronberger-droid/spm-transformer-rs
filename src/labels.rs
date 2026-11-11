@@ -12,8 +12,10 @@ pub const CLASS_NAMES: [&str; 4] = ["atoms", "asymmetries/dimers", "rows", "defe
 ///
 /// The order of the six categories is not documented with the dataset. This
 /// follows the author's older SPM-Toolbox (asymmetries, individual atoms,
-/// dimers, rows, tip change, bad/blurry) and was checked by eye against
-/// Fig. 1 of the paper; see `.claude/RESEARCH.md`.
+/// dimers, rows, tip change, bad/blurry). Unanimous examples of each
+/// category were compared by eye with Fig. 1 of the paper and agree with
+/// that order; categories 0 and 1 are the least certain. See
+/// `.claude/RESEARCH.md`.
 pub const CATEGORY_TO_CLASS: [Option<usize>; 6] = [
     Some(1), // asymmetries
     Some(0), // individual atoms

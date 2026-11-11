@@ -74,8 +74,14 @@ struct Args {
     #[arg(short, long, env = "NUM_EPOCHS", default_value_t = 10)]
     num_epochs: usize,
 
+    /// Seeds weight initialisation, dropout and batch order.
     #[arg(short, long, env = "SEED", default_value_t = 42)]
     seed: u64,
+
+    /// Seeds the train/validation/test split. Kept apart from `seed` so runs
+    /// can differ in initialisation while sharing one split.
+    #[arg(long, env = "SPLIT_SEED", default_value_t = 42)]
+    split_seed: u64,
 
     #[arg(long, env = "NUM_WORKERS", default_value_t = 4)]
     num_workers: usize,
@@ -138,6 +144,7 @@ fn create_checkpoint_dir(base_dir: &str) -> Result<PathBuf> {
 struct Predictions {
     logits: Vec<f32>,
     targets: Vec<usize>,
+    positions: Vec<usize>,
     loss: f64,
 }
 
@@ -154,11 +161,12 @@ where
     let criterion = CrossEntropyLossConfig::new()
         .with_weights(Some(class_weights.to_vec()))
         .init(device);
-    let (mut logits, mut targets) = (Vec::new(), Vec::new());
+    let (mut logits, mut targets, mut positions) = (Vec::new(), Vec::new(), Vec::new());
     let (mut loss_sum, mut seen) = (0.0, 0usize);
 
     for batch in loader.iter() {
         let n = batch.targets.dims()[0];
+        positions.extend_from_slice(&batch.positions);
         let out = model.forward(batch.images);
         let loss = criterion.forward(out.clone(), batch.targets.clone());
         loss_sum += loss.into_scalar().to_f64() * n as f64;
@@ -175,7 +183,7 @@ where
                 .map(|t| t as usize),
         );
     }
-    Predictions { logits, targets, loss: loss_sum / seen.max(1) as f64 }
+    Predictions { logits, targets, positions, loss: loss_sum / seen.max(1) as f64 }
 }
 
 fn loader<B: Backend>(samples: &Arc<Samples>, args: &Args, shuffle: bool) -> Arc<dyn DataLoader<B, STMBatch<B>>> {
@@ -207,7 +215,8 @@ fn print_confusion(m: &SplitMetrics) {
     }
 }
 
-fn write_predictions(path: &Path, positions: &[usize], p: &Predictions) -> Result<()> {
+fn write_predictions(path: &Path, p: &Predictions) -> Result<()> {
+    let positions = &p.positions;
     let mut out = BufWriter::new(File::create(path)?);
     let header: Vec<String> = (0..CLASS_NAMES.len()).map(|c| format!("logit_{c}")).collect();
     writeln!(out, "position,target,{}", header.join(","))?;
@@ -309,8 +318,8 @@ where
     print_metrics("test ", &test_metrics);
     print_confusion(&test_metrics);
 
-    write_predictions(&dir.join("valid_predictions.csv"), &splits.valid.positions, &valid)?;
-    write_predictions(&dir.join("test_predictions.csv"), &splits.test.positions, &test)?;
+    write_predictions(&dir.join("valid_predictions.csv"), &valid)?;
+    write_predictions(&dir.join("test_predictions.csv"), &test)?;
     serde_json::to_writer_pretty(
         File::create(dir.join("results.json"))?,
         &serde_json::json!({
@@ -338,6 +347,7 @@ fn main() -> Result<()> {
     serde_json::to_writer_pretty(File::create(dir.join("config.json"))?, &args)?;
 
     let device = Default::default();
+    MyAutodiffBackend::seed(&device, args.seed);
 
     println!("Loading {} ...", args.data_path);
     let splits = data::load(
@@ -346,7 +356,7 @@ fn main() -> Result<()> {
             chunk: args.split_chunk,
             train_ratio: args.train_ratio,
             val_ratio: args.val_ratio,
-            seed: args.seed,
+            seed: args.split_seed,
         },
     )?;
     println!(

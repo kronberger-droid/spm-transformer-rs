@@ -151,6 +151,7 @@ impl Dataset<STMItem> for STMDataset {
         (index < self.samples.len()).then(|| STMItem {
             image: self.samples.image(index).to_vec(),
             label: self.samples.targets[index] as i32,
+            position: self.samples.positions[index],
         })
     }
 
@@ -163,12 +164,16 @@ impl Dataset<STMItem> for STMDataset {
 pub struct STMBatch<B: Backend> {
     pub images: Tensor<B, 3>,       // [batch_size, 128, 128]
     pub targets: Tensor<B, 1, Int>, // [batch_size]
+    /// Index of each image in the unfiltered file. A loader with several
+    /// workers does not keep dataset order, so this travels with the batch.
+    pub positions: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
 pub struct STMItem {
     pub image: Vec<f32>,
     pub label: i32,
+    pub position: usize,
 }
 
 #[derive(Clone, Default)]
@@ -183,6 +188,7 @@ impl<B: Backend> Batcher<B, STMItem, STMBatch<B>> for STMBatcher {
         STMBatch {
             images: Tensor::from_data(TensorData::new(images, [batch_size, SIDE, SIDE]), device),
             targets: Tensor::from_data(TensorData::new(labels, [batch_size]), device),
+            positions: items.iter().map(|item| item.position).collect(),
         }
     }
 }
