@@ -21,7 +21,7 @@ use burn::{
     tensor::{backend::Backend, Tensor},
 };
 
-use crate::model::Classifier;
+use crate::model::{Classifier, Scans};
 
 /// Features after the last pool for a 128x128 input.
 const FLAT: usize = 128 * 7 * 7;
@@ -73,9 +73,9 @@ impl ImageCnnConfig {
 }
 
 impl<B: Backend> Classifier<B> for ImageCnn<B> {
-    fn forward(&self, scans: Tensor<B, 3>) -> Tensor<B, 2> {
-        let [batch, lines, pixels] = scans.dims();
-        let x = scans.reshape([batch, 1, lines, pixels]);
+    fn forward(&self, scans: Scans<B>) -> Tensor<B, 2> {
+        let [batch, lines, pixels] = scans.lines.dims();
+        let x = scans.lines.reshape([batch, 1, lines, pixels]);
 
         let x = self.relu.forward(self.conv1a.forward(x));
         let x = self.pool.forward(self.relu.forward(self.conv1b.forward(x)));
@@ -99,7 +99,10 @@ mod tests {
         let device = Default::default();
         let model = ImageCnnConfig::new(4).init::<NdArray>(&device);
         // The reshape to FLAT inside forward panics if the padding is wrong.
-        let logits = model.forward(Tensor::zeros([2, 128, 128], &device));
+        let logits = model.forward(Scans {
+            lines: Tensor::zeros([2, 128, 128], &device),
+            amplitudes: Tensor::zeros([2, 128], &device),
+        });
         assert_eq!(logits.dims(), [2, 4]);
     }
 }

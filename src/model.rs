@@ -12,10 +12,27 @@ use burn::{
     tensor::{backend::Backend, Distribution, Tensor},
 };
 
-/// A model that maps a batch of scans `[batch, lines, pixels]` to class
-/// logits `[batch, classes]`. The training loop only knows this.
+/// What a model gets to see of a batch of scans.
+#[derive(Clone, Debug)]
+pub struct Scans<B: Backend> {
+    /// Flattened, unit-variance scan lines: `[batch, lines, pixels]`.
+    pub lines: Tensor<B, 3>,
+    /// Standardised log height scale of each line: `[batch, lines]`.
+    pub amplitudes: Tensor<B, 2>,
+}
+
+/// A model that maps a batch of scans to class logits. The training loop
+/// only knows this.
 pub trait Classifier<B: Backend> {
-    fn forward(&self, scans: Tensor<B, 3>) -> Tensor<B, 2>;
+    /// Logits after the whole scan: `[batch, classes]`.
+    fn forward(&self, scans: Scans<B>) -> Tensor<B, 2>;
+
+    /// Logits after every line, `[batch, lines, classes]`, where entry `i`
+    /// depends on lines `0..=i` only. `None` for models that need the whole
+    /// scan. When present, training puts a loss on every line.
+    fn forward_lines(&self, _scans: Scans<B>) -> Option<Tensor<B, 3>> {
+        None
+    }
 }
 
 #[derive(Config, Debug)]
@@ -77,8 +94,9 @@ impl ScanLineEncoderConfig {
 }
 
 impl<B: Backend> Classifier<B> for ScanLineEncoder<B> {
-    fn forward(&self, scans: Tensor<B, 3>) -> Tensor<B, 2> {
+    fn forward(&self, scans: Scans<B>) -> Tensor<B, 2> {
         // Input: [batch_size, num_lines, pixels_per_line], e.g., [32, 128, 128]
+        let scans = scans.lines;
         let [batch_size, num_lines, _] = scans.dims();
 
         // Embed each scan line: [batch, num_lines, pixels_per_line] -> [batch, num_lines, d_model]

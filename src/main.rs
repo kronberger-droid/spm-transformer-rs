@@ -4,6 +4,7 @@ mod labels;
 mod metrics;
 mod model;
 mod preprocess;
+mod sequential;
 mod split;
 
 use std::{
@@ -22,10 +23,14 @@ use burn::{
     optim::{AdamWConfig, GradientsParams, Optimizer},
     prelude::ToElement,
     record::CompactRecorder,
-    tensor::backend::{AutodiffBackend, Backend},
+    tensor::{
+        backend::{AutodiffBackend, Backend},
+        Distribution,
+    },
 };
 use chrono::Local;
 use clap::{Parser, ValueEnum};
+use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::Serialize;
 
 use crate::{
@@ -33,7 +38,8 @@ use crate::{
     data::{STMBatch, STMBatcher, STMDataset, Samples, SplitConfig, SIDE},
     labels::CLASS_NAMES,
     metrics::SplitMetrics,
-    model::{Classifier, ScanLineEncoderConfig},
+    model::{Classifier, ScanLineEncoderConfig, Scans},
+    sequential::CausalLineEncoderConfig,
 };
 
 // Backend selection: CUDA for cluster, NdArray for local testing
@@ -46,13 +52,18 @@ type MyBackend = burn::backend::NdArray;
 // Training backend (with autodiff)
 type MyAutodiffBackend = Autodiff<MyBackend>;
 
+/// Numbers of lines seen at which a causal model is scored.
+const LINE_STEPS: [usize; 11] = [1, 2, 4, 8, 16, 24, 32, 48, 64, 96, 128];
+
 #[derive(ValueEnum, Clone, Copy, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum ModelKind {
     /// Full-image CNN of Gordon 2020: the control.
     Cnn,
-    /// One token per scan line, global attention.
+    /// One token per scan line, global attention, needs the whole scan.
     Transformer,
+    /// Causal scan-line transformer with a prediction after every line.
+    Sequential,
 }
 
 #[derive(Parser, Debug, Serialize)]
@@ -74,7 +85,7 @@ struct Args {
     #[arg(short, long, env = "NUM_EPOCHS", default_value_t = 10)]
     num_epochs: usize,
 
-    /// Seeds weight initialisation, dropout and batch order.
+    /// Seeds weight initialisation, dropout, augmentation and batch order.
     #[arg(short, long, env = "SEED", default_value_t = 42)]
     seed: u64,
 
@@ -93,19 +104,39 @@ struct Args {
     #[arg(long, env = "EARLY_STOPPING_PATIENCE", default_value_t = 10)]
     early_stopping_patience: usize,
 
-    /// Dropout rate. Defaults to 0.5 for the CNN and 0.1 for the transformer.
+    /// Dropout rate. Defaults to 0.5 for the CNN and 0.1 otherwise.
     #[arg(long, env = "DROPOUT")]
     dropout: Option<f64>,
 
-    // Transformer architecture
-    #[arg(long, env = "D_MODEL", default_value_t = 256)]
-    d_model: usize,
+    // Augmentation, applied to training batches only
+    /// Mirror a training batch along the fast axis with probability 0.5.
+    #[arg(long, env = "FLIP", default_value_t = false, action = clap::ArgAction::Set)]
+    flip: bool,
 
-    #[arg(long, env = "NUM_HEADS", default_value_t = 8)]
-    num_heads: usize,
+    /// Standard deviation of Gaussian noise added to training lines, in
+    /// units of a line's own standard deviation. 0 disables it.
+    #[arg(long, env = "NOISE_STD", default_value_t = 0.0)]
+    noise_std: f64,
 
-    #[arg(long, env = "NUM_LAYERS", default_value_t = 6)]
-    num_layers: usize,
+    /// Sequential model only: start each training batch at a random line in
+    /// `0..=max_start_line`, so position means "lines seen so far".
+    #[arg(long, env = "MAX_START_LINE", default_value_t = 32)]
+    max_start_line: usize,
+
+    /// Sequential model only: feed each line's log height scale.
+    #[arg(long, env = "AMPLITUDE", default_value_t = false, action = clap::ArgAction::Set)]
+    amplitude: bool,
+
+    // Transformer architecture. Defaults: 256/8/6 for `transformer`,
+    // 128/4/3 for `sequential`.
+    #[arg(long, env = "D_MODEL")]
+    d_model: Option<usize>,
+
+    #[arg(long, env = "NUM_HEADS")]
+    num_heads: Option<usize>,
+
+    #[arg(long, env = "NUM_LAYERS")]
+    num_layers: Option<usize>,
 
     // Data
     #[arg(long, env = "DATA_PATH", default_value_t = String::from("data/hsi100.npz"))]
@@ -135,17 +166,62 @@ fn create_checkpoint_dir(base_dir: &str) -> Result<PathBuf> {
     let job_suffix = std::env::var("SLURM_JOB_ID")
         .map(|id| format!("_j{}", id))
         .unwrap_or_default();
-    let dir = PathBuf::from(base_dir).join(format!("{timestamp}{job_suffix}"));
+    let task_suffix = std::env::var("SLURM_ARRAY_TASK_ID")
+        .map(|id| format!("_{}", id))
+        .unwrap_or_default();
+    let dir = PathBuf::from(base_dir).join(format!("{timestamp}{job_suffix}{task_suffix}"));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
 
-/// Logits and targets of a whole split, in loader order.
+/// What is done to a training batch before the model sees it.
+struct Augment {
+    flip: bool,
+    noise_std: f64,
+    max_start_line: usize,
+}
+
+impl Augment {
+    fn apply<B: Backend>(&self, scans: Scans<B>, rng: &mut StdRng) -> Scans<B> {
+        let Scans { mut lines, mut amplitudes } = scans;
+        let [batch, num_lines, _] = lines.dims();
+
+        // Half of the batches keep the whole scan. A later start shortens the
+        // sequence, so without this the last positions would almost never be
+        // trained, and those are the ones a full scan is scored on.
+        if self.max_start_line > 0 && rng.random_bool(0.5) {
+            let start = rng.random_range(1..=self.max_start_line.min(num_lines - 1));
+            {
+                lines = lines.slice([0..batch, start..num_lines]);
+                amplitudes = amplitudes.slice([0..batch, start..num_lines]);
+            }
+        }
+        // Mirroring the fast axis keeps the order of the lines, and with it
+        // the direction of time. The slow axis is never flipped.
+        if self.flip && rng.random_bool(0.5) {
+            lines = lines.flip([2]);
+        }
+        if self.noise_std > 0.0 {
+            let noise = lines.random_like(Distribution::Normal(0.0, self.noise_std));
+            lines = lines + noise;
+        }
+        Scans { lines, amplitudes }
+    }
+}
+
+/// Logits and targets of a whole split.
 struct Predictions {
+    /// After the whole scan: `[n, classes]`, row-major.
     logits: Vec<f32>,
+    /// For causal models: logits after `LINE_STEPS[i]` lines, same layout.
+    by_lines: Vec<Vec<f32>>,
     targets: Vec<usize>,
     positions: Vec<usize>,
     loss: f64,
+}
+
+fn to_vec<B: Backend, const D: usize>(t: burn::tensor::Tensor<B, D>) -> Vec<f32> {
+    t.into_data().convert::<f32>().to_vec::<f32>().unwrap()
 }
 
 fn predict<B, M>(
@@ -162,16 +238,33 @@ where
         .with_weights(Some(class_weights.to_vec()))
         .init(device);
     let (mut logits, mut targets, mut positions) = (Vec::new(), Vec::new(), Vec::new());
+    let mut by_lines: Vec<Vec<f32>> = Vec::new();
     let (mut loss_sum, mut seen) = (0.0, 0usize);
 
     for batch in loader.iter() {
         let n = batch.targets.dims()[0];
         positions.extend_from_slice(&batch.positions);
-        let out = model.forward(batch.images);
+        let scans = Scans { lines: batch.images, amplitudes: batch.amplitudes };
+
+        let out = match model.forward_lines(scans.clone()) {
+            Some(per_line) => {
+                let [b, num_lines, classes] = per_line.dims();
+                if by_lines.is_empty() {
+                    by_lines = vec![Vec::new(); LINE_STEPS.len()];
+                }
+                for (store, &step) in by_lines.iter_mut().zip(&LINE_STEPS) {
+                    let line = step.min(num_lines) - 1;
+                    store.extend(to_vec(per_line.clone().slice([0..b, line..line + 1]).reshape([b, classes])));
+                }
+                per_line.slice([0..b, num_lines - 1..num_lines]).reshape([b, classes])
+            }
+            None => model.forward(scans),
+        };
+
         let loss = criterion.forward(out.clone(), batch.targets.clone());
         loss_sum += loss.into_scalar().to_f64() * n as f64;
         seen += n;
-        logits.extend(out.into_data().convert::<f32>().to_vec::<f32>().unwrap());
+        logits.extend(to_vec(out));
         targets.extend(
             batch
                 .targets
@@ -183,7 +276,7 @@ where
                 .map(|t| t as usize),
         );
     }
-    Predictions { logits, targets, positions, loss: loss_sum / seen.max(1) as f64 }
+    Predictions { logits, by_lines, targets, positions, loss: loss_sum / seen.max(1) as f64 }
 }
 
 fn loader<B: Backend>(samples: &Arc<Samples>, args: &Args, shuffle: bool) -> Arc<dyn DataLoader<B, STMBatch<B>>> {
@@ -216,15 +309,23 @@ fn print_confusion(m: &SplitMetrics) {
 }
 
 fn write_predictions(path: &Path, p: &Predictions) -> Result<()> {
-    let positions = &p.positions;
     let mut out = BufWriter::new(File::create(path)?);
     let header: Vec<String> = (0..CLASS_NAMES.len()).map(|c| format!("logit_{c}")).collect();
     writeln!(out, "position,target,{}", header.join(","))?;
-    for ((position, target), row) in positions.iter().zip(&p.targets).zip(p.logits.chunks(CLASS_NAMES.len())) {
+    for ((position, target), row) in p.positions.iter().zip(&p.targets).zip(p.logits.chunks(CLASS_NAMES.len())) {
         let cells: Vec<String> = row.iter().map(|v| v.to_string()).collect();
         writeln!(out, "{position},{target},{}", cells.join(","))?;
     }
     Ok(())
+}
+
+/// Metrics after each of `LINE_STEPS` lines. Empty for non-causal models.
+fn metrics_by_lines(p: &Predictions) -> Vec<(usize, SplitMetrics)> {
+    LINE_STEPS
+        .iter()
+        .zip(&p.by_lines)
+        .map(|(&step, logits)| (step, SplitMetrics::from_logits(logits, &p.targets, CLASS_NAMES.len(), f64::NAN)))
+        .collect()
 }
 
 /// Train `model`, keep the weights of the epoch with the best validation
@@ -233,6 +334,7 @@ fn train<B, M>(
     mut model: M,
     splits: &data::Splits,
     train_samples: &Arc<Samples>,
+    augment: &Augment,
     args: &Args,
     dir: &Path,
     device: &B::Device,
@@ -251,6 +353,7 @@ where
         .with_weights(Some(splits.class_weights.clone()))
         .init(device);
     let mut optimizer = AdamWConfig::new().with_weight_decay(args.weight_decay).init();
+    let mut rng = StdRng::seed_from_u64(args.seed);
 
     let steps_per_epoch = train_samples.len().div_ceil(args.batch_size);
     let warmup_steps = (args.warmup_epochs * steps_per_epoch).max(1);
@@ -267,9 +370,18 @@ where
             step += 1;
             let lr = args.learning_rate * (step as f64 / warmup_steps as f64).min(1.0);
             let n = batch.targets.dims()[0];
+            let scans = augment.apply(Scans { lines: batch.images, amplitudes: batch.amplitudes }, &mut rng);
 
-            let logits = model.forward(batch.images);
-            let loss = criterion.forward(logits, batch.targets);
+            // A causal model is trained on its prediction after every line,
+            // each against the label of the image.
+            let loss = match model.forward_lines(scans.clone()) {
+                Some(per_line) => {
+                    let [b, num_lines, classes] = per_line.dims();
+                    let targets = batch.targets.reshape([b, 1]).repeat_dim(1, num_lines).reshape([b * num_lines]);
+                    criterion.forward(per_line.reshape([b * num_lines, classes]), targets)
+                }
+                None => criterion.forward(model.forward(scans), batch.targets),
+            };
             loss_sum += loss.clone().into_scalar().to_f64() * n as f64;
             seen += n;
 
@@ -318,6 +430,20 @@ where
     print_metrics("test ", &test_metrics);
     print_confusion(&test_metrics);
 
+    let by_lines = metrics_by_lines(&test);
+    if !by_lines.is_empty() {
+        println!("\ntest, by number of lines seen");
+        let mut out = BufWriter::new(File::create(dir.join("test_by_lines.csv"))?);
+        writeln!(out, "lines,accuracy,balanced_accuracy,mean_auroc")?;
+        for (lines, m) in &by_lines {
+            println!(
+                "  {lines:4} lines  balanced accuracy {:.4}  mean AUROC {:.4}",
+                m.balanced_accuracy, m.mean_auroc
+            );
+            writeln!(out, "{lines},{},{},{}", m.accuracy, m.balanced_accuracy, m.mean_auroc)?;
+        }
+    }
+
     write_predictions(&dir.join("valid_predictions.csv"), &valid)?;
     write_predictions(&dir.join("test_predictions.csv"), &test)?;
     serde_json::to_writer_pretty(
@@ -327,6 +453,14 @@ where
             "class_names": CLASS_NAMES,
             "valid": valid_metrics,
             "test": test_metrics,
+            "test_by_lines": by_lines
+                .iter()
+                .map(|(lines, m)| serde_json::json!({
+                    "lines": lines,
+                    "balanced_accuracy": m.balanced_accuracy,
+                    "mean_auroc": m.mean_auroc,
+                }))
+                .collect::<Vec<_>>(),
         }),
     )?;
     Ok(())
@@ -374,26 +508,51 @@ fn main() -> Result<()> {
         println!("training on every {}th image: {}", args.subsample, train_samples.len());
     }
 
+    // Only the causal model can take a scan that starts at a later line.
+    let augment = Augment {
+        flip: args.flip,
+        noise_std: args.noise_std,
+        max_start_line: if args.model == ModelKind::Sequential { args.max_start_line } else { 0 },
+    };
+    println!(
+        "augmentation: flip {}, noise std {}, start line 0..={}",
+        augment.flip, augment.noise_std, augment.max_start_line
+    );
+
     println!("\nmodel: {:?}, checkpoints: {}", args.model, dir.display());
+    let classes = CLASS_NAMES.len();
     match args.model {
         ModelKind::Cnn => {
-            let model = ImageCnnConfig::new(CLASS_NAMES.len())
+            let model = ImageCnnConfig::new(classes)
                 .with_dropout(args.dropout.unwrap_or(0.5))
                 .init::<MyAutodiffBackend>(&device);
-            train(model, &splits, &train_samples, &args, &dir, &device)
+            train(model, &splits, &train_samples, &augment, &args, &dir, &device)
         }
         ModelKind::Transformer => {
             let model = ScanLineEncoderConfig::new(
                 SIDE,
-                args.d_model,
-                args.num_heads,
-                args.num_layers,
+                args.d_model.unwrap_or(256),
+                args.num_heads.unwrap_or(8),
+                args.num_layers.unwrap_or(6),
                 SIDE,
-                CLASS_NAMES.len(),
+                classes,
             )
             .with_dropout(args.dropout.unwrap_or(0.1))
             .init::<MyAutodiffBackend>(&device);
-            train(model, &splits, &train_samples, &args, &dir, &device)
+            train(model, &splits, &train_samples, &augment, &args, &dir, &device)
+        }
+        ModelKind::Sequential => {
+            let model = CausalLineEncoderConfig::new(
+                args.d_model.unwrap_or(128),
+                args.num_heads.unwrap_or(4),
+                args.num_layers.unwrap_or(3),
+                SIDE,
+                classes,
+            )
+            .with_dropout(args.dropout.unwrap_or(0.1))
+            .with_use_amplitude(args.amplitude)
+            .init::<MyAutodiffBackend>(&device);
+            train(model, &splits, &train_samples, &augment, &args, &dir, &device)
         }
     }
 }
