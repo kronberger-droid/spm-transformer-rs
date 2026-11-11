@@ -15,7 +15,7 @@ pub const CLASS_NAMES: [&str; 4] = ["atoms", "asymmetries/dimers", "rows", "defe
 /// dimers, rows, tip change, bad/blurry). Unanimous examples of each
 /// category were compared by eye with Fig. 1 of the paper and agree with
 /// that order; categories 0 and 1 are the least certain. See
-/// `.claude/RESEARCH.md`.
+/// `docs/RESEARCH.md`.
 pub const CATEGORY_TO_CLASS: [Option<usize>; 6] = [
     Some(1), // asymmetries
     Some(0), // individual atoms

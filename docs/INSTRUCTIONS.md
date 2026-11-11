@@ -1,13 +1,13 @@
 # Instructions for Claude Code
 
-This project uses structured documentation in the `.claude/` folder. **Always read this folder first** when starting a new session.
+This project uses structured documentation in the `docs/` folder. **Always read this folder first** when starting a new session.
 
 ## Quick Start
 
-1. **Read `.claude/README.md`** - Project overview and current status
-2. **Read `.claude/TODOS.md`** - Active tasks and priorities
-3. **Read `.claude/PROGRESS.md`** - What's been completed
-4. **Read `.claude/EXPERIMENTS.md`** - Training results and analysis
+1. **Read `docs/README.md`** - Project overview and current status
+2. **Read `docs/TODOS.md`** - Active tasks and priorities
+3. **Read `docs/PROGRESS.md`** - What's been completed
+4. **Read `docs/EXPERIMENTS.md`** - Training results and analysis
 
 ## Current Context (Last updated: 2025-12-03)
 
@@ -35,7 +35,7 @@ This project uses structured documentation in the `.claude/` folder. **Always re
 - Use `cargo run --bin analyze` to analyze checkpoints
 
 **Documentation**:
-- All `.claude/*.md` files contain project knowledge
+- All `docs/*.md` files contain project knowledge
 - Update these files as progress is made
 
 ## Key Decisions & Context
@@ -57,7 +57,7 @@ This project uses structured documentation in the `.claude/` folder. **Always re
 
 ## Reminders
 
-- **Always check `.claude/` first** when resuming work
+- **Always check `docs/` first** when resuming work
 - Update documentation as you make progress
 - Results in this project are stored in SLURM logs and checkpoints
 - Architecture is still ViT (not sequential yet)

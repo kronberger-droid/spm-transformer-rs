@@ -2,7 +2,7 @@
 
 Rust implementation of a deep learning model for classifying STM (Scanning Tunneling Microscopy) tip states from scan line images.
 
-> **📚 For AI Assistants**: See [`.claude/INSTRUCTIONS.md`](.claude/INSTRUCTIONS.md) for project context and current status.
+> **📚 For AI Assistants**: See [`docs/INSTRUCTIONS.md`](docs/INSTRUCTIONS.md) for project context and current status.
 
 ## Goal
 
@@ -36,7 +36,7 @@ cargo run --release --bin analyze -- --checkpoints-path checkpoints/[run_id]/
 │   ├── model.rs         # ScanLineEncoder (ViT) architecture
 │   ├── data.rs          # Dataset loading and preprocessing
 │   └── training.rs      # Training configuration
-├── .claude/             # 📚 Project documentation
+├── docs/                # 📚 Project documentation
 │   ├── README.md        # Documentation overview
 │   ├── PROGRESS.md      # Current status and completed work
 │   ├── ARCHITECTURE.md  # Architecture plans and comparisons
@@ -50,14 +50,14 @@ cargo run --release --bin analyze -- --checkpoints-path checkpoints/[run_id]/
 
 ## Documentation
 
-**See `.claude/` folder for detailed documentation:**
+**See `docs/` folder for detailed documentation:**
 
-- **[.claude/README.md](.claude/README.md)** - Start here for project overview
-- **[.claude/PROGRESS.md](.claude/PROGRESS.md)** - Current status and completed fixes
-- **[.claude/ARCHITECTURE.md](.claude/ARCHITECTURE.md)** - Architecture designs and plans
-- **[.claude/EXPERIMENTS.md](.claude/EXPERIMENTS.md)** - Experiment logs and results
-- **[.claude/TODOS.md](.claude/TODOS.md)** - Active tasks and next steps
-- **[.claude/REFERENCE.md](.claude/REFERENCE.md)** - Target paper details
+- **[docs/README.md](docs/README.md)** - Start here for project overview
+- **[docs/PROGRESS.md](docs/PROGRESS.md)** - Current status and completed fixes
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** - Architecture designs and plans
+- **[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)** - Experiment logs and results
+- **[docs/TODOS.md](docs/TODOS.md)** - Active tasks and next steps
+- **[docs/REFERENCE.md](docs/REFERENCE.md)** - Target paper details
 
 ## Current Status
 
@@ -75,7 +75,7 @@ cargo run --release --bin analyze -- --checkpoints-path checkpoints/[run_id]/
 - Implement early stopping
 - Target: 70-73% validation accuracy
 
-**Latest Results** (2025-12-03): See `.claude/EXPERIMENTS.md` for full details
+**Latest Results** (2025-12-03): See `docs/EXPERIMENTS.md` for full details
 
 ## Model Architecture
 
@@ -86,7 +86,7 @@ cargo run --release --bin analyze -- --checkpoints-path checkpoints/[run_id]/
 - Class weights, per-scanline normalization
 - Linear LR warmup (5 epochs)
 
-**Planned**: Sequential Encoder-Only Transformer (see `.claude/ARCHITECTURE.md`)
+**Planned**: Sequential Encoder-Only Transformer (see `docs/ARCHITECTURE.md`)
 
 ## Dataset
 

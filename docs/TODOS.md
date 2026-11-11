@@ -11,7 +11,7 @@ Last updated: 2025-12-03
 - [x] Fix #4: Number of classes (inferred from data)
 - [x] Fix #5: Increase layers to 6
 - [x] Test training run with all fixes
-- [x] Documentation restructure (.claude/ folder)
+- [x] Documentation restructure (docs/ folder)
 - [x] Create separate build.nu script
 - [x] Remove unused training.rs file
 
