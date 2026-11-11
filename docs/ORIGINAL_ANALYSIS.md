@@ -70,27 +70,27 @@ Using an **LRCN (Long-Term Recurrent Convolutional Network)** architecture on H:
 
 **Current Issues**:
 
-1. **❌ Class weights NOT implemented**
+1. **Class weights NOT implemented**
    - Declared but passes `None` to loss function (line 147, 157 in model.rs)
    - Critical for handling severe class imbalance (Class 1 is 43.9% of data)
 
-2. **❌ Learning rate too high with no scheduling**
+2. **Learning rate too high with no scheduling**
    - Uses constant LR of 0.001 (10× higher than Python's 0.0001)
    - No warmup, no decay, no adaptive scheduling
 
-3. **❌ No data normalization**
+3. **No data normalization**
    - Uses raw float32 pixel values
    - Python uses per-scanline normalization (mean=0, std=1)
 
-4. **❌ Fewer transformer layers**
+4. **Fewer transformer layers**
    - 4 layers vs Python's 6 layers
 
-5. **⚠️ Number of classes unclear**
+5. **Number of classes unclear**
    - Model hardcoded to 6 classes
    - Python/Target uses 4 classes
    - Need to verify actual dataset
 
-6. **❌ Wrong architecture paradigm**
+6. **Wrong architecture paradigm**
    - Using global attention transformer (ViT)
    - Target uses CNN + LSTM with windowed processing
    - Missing temporal/sequential modeling component

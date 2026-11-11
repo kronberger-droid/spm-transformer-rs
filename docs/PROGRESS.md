@@ -4,10 +4,10 @@ Last updated: 2025-12-02
 
 ## Current Phase: Baseline ViT Fixes
 
-### Completed ✅
+### Completed
 
 #### Fix #1: Class Weights Implementation
-**Status**: ✅ Complete
+**Status**: Complete
 **Changes**:
 - Added `num_classes` and `class_weights` fields to `STMDataset` struct
 - Computed class weights once at data load time (inverse frequency)
@@ -25,7 +25,7 @@ Last updated: 2025-12-02
 ---
 
 #### Fix #2: Per-Scanline Normalization
-**Status**: ✅ Complete
+**Status**: Complete
 **Changes**:
 - Added `normalize_per_scanline()` method in `STMDataset`
 - Normalizes each scanline to mean=0, std=1
@@ -40,7 +40,7 @@ Last updated: 2025-12-02
 ---
 
 #### Fix #3: Learning Rate + Scheduling
-**Status**: ✅ Complete
+**Status**: Complete
 **Changes**:
 - Lowered base LR from 1e-3 to 1e-4 (10× reduction)
 - Added `LinearLrScheduler` with 5-epoch warmup
@@ -56,7 +56,7 @@ Last updated: 2025-12-02
 ---
 
 #### Fix #4: Number of Classes
-**Status**: ✅ Complete (via Fix #1)
+**Status**: Complete (via Fix #1)
 **Changes**:
 - Model now infers `num_classes` from dataset
 - No longer hardcoded to 6
@@ -65,35 +65,35 @@ Last updated: 2025-12-02
 
 ---
 
-### In Progress 🔄
+### In Progress
 
 None - all critical fixes completed!
 
 ---
 
 #### Fix #5: Increase Transformer Layers
-**Status**: ✅ Complete
+**Status**: Complete
 **Changes**: Updated default from 4 to 6 layers in `src/main.rs`
 **Impact**: Medium - more model capacity
 
 ---
 
-### First Training Results 🎉
+### First Training Results
 
 **Validation Accuracy**: 66.5% (epoch 49)
 **Training Accuracy**: 83.2% (epoch 50)
 
 **Analysis**:
-- ✅ **Massive improvement**: 36% → 66.5% (+30 points!)
-- ✅ **Beats Python baseline**: 39% → 66.5% (+27 points!)
-- ⚠️ **Overfitting detected**: 17-point train/valid gap
-- ⚠️ **Validation loss increased** after epoch 27 (best: 1.237 @ epoch 27, latest: 1.444 @ epoch 50)
+- **Massive improvement**: 36% → 66.5% (+30 points!)
+- **Beats Python baseline**: 39% → 66.5% (+27 points!)
+- **Overfitting detected**: 17-point train/valid gap
+- **Validation loss increased** after epoch 27 (best: 1.237 @ epoch 27, latest: 1.444 @ epoch 50)
 
 **Conclusion**: All 5 fixes worked! Model is learning well but overfitting. Need regularization.
 
 ---
 
-### Next Steps 📋
+### Next Steps
 
 **Phase 2a: Address Overfitting** (Target: 70-73% validation)
 1. Add weight decay to optimizer (0.01-0.05)
@@ -134,7 +134,7 @@ See `EXPERIMENTS.md` for detailed results.
 - **Rust ViT**: 36% accuracy, 1.60 loss (epoch 50)
 - **Python ViT**: 39% accuracy, 0.66 AUROC (epoch 39)
 
-### With All 5 Fixes ✅
+### With All 5 Fixes
 - **Run 1**: 66.5% validation accuracy (epoch 49), 83.2% train accuracy
 - **Improvement**: +30 points over baseline, +27 points over Python
 - **Issue**: Overfitting (17-point gap)

@@ -20,9 +20,9 @@
 - LR: 1e-3 (constant, no scheduling)
 - Batch size: 32
 - Epochs: 50
-- Class weights: ❌ NOT used
-- Normalization: ❌ None
-- Num classes: 6 ❌ (should be 4)
+- Class weights: NOT used
+- Normalization: None
+- Num classes: 6 (should be 4)
 
 **Results**:
 ```
@@ -60,9 +60,9 @@ Valid loss: ~1.60
 - LR: 1e-4 (warmup + ReduceLROnPlateau)
 - Batch size: 32
 - Epochs: 54 (early stopping)
-- Class weights: ✅ [2.845, 0.569, 1.478, 0.823]
-- Normalization: ✅ Per-scanline (mean=0, std=1)
-- Augmentation: ✅ Horizontal flip, Gaussian noise, line dropout
+- Class weights: [2.845, 0.569, 1.478, 0.823]
+- Normalization: Per-scanline (mean=0, std=1)
+- Augmentation: Horizontal flip, Gaussian noise, line dropout
 
 **Results**:
 ```
@@ -80,24 +80,24 @@ Training stopped: epoch 54 (early stopping)
 
 ## Experiments with Fixes (Phase 1)
 
-### Experiment: Run 1 - All 5 fixes applied 🎉
+### Experiment: Run 1 - All 5 fixes applied
 **Date**: 2025-12-03
-**Status**: ✅ Complete
+**Status**: Complete
 
 **Configuration**:
 - Model: ScanLineEncoder (ViT - global attention, no causal masking)
-- Layers: 6 ✅
+- Layers: 6
 - d_model: 256
 - Heads: 8
-- LR: 1e-4 ✅
-- LR Schedule: ✅ Linear warmup (1e-6 → 1e-4 over 5 epochs)
+- LR: 1e-4
+- LR Schedule: Linear warmup (1e-6 → 1e-4 over 5 epochs)
 - Batch size: 32
 - Epochs: 50
 - Dropout: 0.1
-- Class weights: ✅ [2.845, 0.569, 1.478, 0.823]
-- Normalization: ✅ Per-scanline (mean=0, std=1)
-- Num classes: ✅ 4 (auto-detected)
-- Weight decay: ❌ None (not yet added)
+- Class weights: [2.845, 0.569, 1.478, 0.823]
+- Normalization: Per-scanline (mean=0, std=1)
+- Num classes: 4 (auto-detected)
+- Weight decay: None (not yet added)
 
 **Results**:
 ```
@@ -115,12 +115,12 @@ Latest loss: 1.443985 (epoch 50)
 ```
 
 **Analysis**:
-- ✅ **HUGE SUCCESS!** Validation: 66.5% (vs baseline 36%)
-- ✅ **+30 percentage points improvement** from all fixes
-- ✅ **Beats Python ViT by 27 points** (66.5% vs 39%)
-- ⚠️ **Overfitting**: 17-point train/valid gap (83% vs 66%)
-- ⚠️ **Validation loss degraded** after epoch 27 (1.237 → 1.444)
-- 📊 Training still improving at epoch 50 (not saturated)
+- **HUGE SUCCESS!** Validation: 66.5% (vs baseline 36%)
+- **+30 percentage points improvement** from all fixes
+- **Beats Python ViT by 27 points** (66.5% vs 39%)
+- **Overfitting**: 17-point train/valid gap (83% vs 66%)
+- **Validation loss degraded** after epoch 27 (1.237 → 1.444)
+- Training still improving at epoch 50 (not saturated)
 
 **Key Insights**:
 1. All 5 critical fixes worked perfectly

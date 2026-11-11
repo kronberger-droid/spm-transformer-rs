@@ -2,9 +2,9 @@
 
 Last updated: 2025-12-03
 
-## Phase 1: Baseline ViT ✅ COMPLETE!
+## Phase 1: Baseline ViT COMPLETE!
 
-### Completed ✅
+### Completed
 - [x] Fix #1: Class weights implementation
 - [x] Fix #2: Per-scanline normalization
 - [x] Fix #3: Learning rate + warmup scheduler
@@ -15,18 +15,18 @@ Last updated: 2025-12-03
 - [x] Create separate build.nu script
 - [x] Remove unused training.rs file
 
-**Result**: 66.5% validation accuracy (vs 36% baseline) - SUCCESS! 🎉
+**Result**: 66.5% validation accuracy (vs 36% baseline) - SUCCESS!
 
 ---
 
-## Phase 2: Address Overfitting (CURRENT PRIORITY) 🔥
+## Phase 2: Address Overfitting (CURRENT PRIORITY)
 
 **Problem**: Train 83%, Valid 66% (17-point gap)
 **Goal**: 70-73% validation accuracy
 
 ### Immediate Actions (Priority Order)
 
-1. **Add Weight Decay** ⭐ HIGHEST PRIORITY
+1. **Add Weight Decay** HIGHEST PRIORITY
    - [ ] Modify `AdamConfig` in main.rs to use `.with_weight_decay(0.01)`
    - [ ] Test with 0.01, then try 0.05 if needed
    - **Effort**: 5 minutes

@@ -16,7 +16,7 @@ This project uses structured documentation in the `docs/` folder. **Always read 
 
 **Current Phase**: Phase 2 - Address Overfitting
 **Current Status**:
-- Phase 1 complete: 66.5% validation (was 36% baseline) ✅
+- Phase 1 complete: 66.5% validation (was 36% baseline)
 - Overfitting detected: Train 83%, Valid 66% (17-point gap)
 - Architecture: ViT (Vision Transformer, global attention)
 
