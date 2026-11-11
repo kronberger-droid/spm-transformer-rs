@@ -305,6 +305,55 @@ pairs sit about 100 file positions apart and share a class in only 80 % of
 cases, on labels that were already filtered to unanimous ones
 (`py/dataset_checks/04_split_leakage.py`).
 
+### 3.10 CNN against the causal scan-line model (2026-11-11)
+
+Slurm array 980881 on A40 GPUs, `slurm/compare.nu`: six variants, three
+seeds each (1, 2, 3), one split (`--split-seed 42`). Results in
+`/share/rusty-tip/data/checkpoints/compare_980881`; `slurm/summarize.nu`
+prints the tables. Values are means over seeds on the test split, ± half the
+range between seeds.
+
+| Variant | Balanced acc. | Mean AUROC |
+|---|---|---|
+| CNN | 0.772 ± 0.004 | 0.932 ± 0.002 |
+| CNN, flip and noise | 0.801 ± 0.006 | 0.935 ± 0.004 |
+| Causal model, full | 0.753 ± 0.009 | 0.926 ± 0.002 |
+| Causal, no flip or noise | 0.735 ± 0.016 | 0.922 ± 0.006 |
+| Causal, no amplitude input | 0.741 ± 0.019 | 0.919 ± 0.010 |
+| Causal, always from line 0 | 0.719 ± 0.015 | 0.917 ± 0.002 |
+
+The full causal model by number of lines seen:
+
+| Lines | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 96 | 128 |
+|---|---|---|---|---|---|---|---|---|---|
+| Balanced acc. | 0.57 | 0.60 | 0.63 | 0.67 | 0.68 | 0.71 | 0.74 | 0.75 | 0.75 |
+| Mean AUROC | 0.80 | 0.81 | 0.83 | 0.85 | 0.86 | 0.89 | 0.92 | 0.93 | 0.93 |
+
+Reading it:
+
+- At the full scan the causal model is 0.006 AUROC and 0.02 balanced
+  accuracy behind the CNN, and 0.05 balanced accuracy behind the augmented
+  CNN. It is a causal model on line tokens against a 2D network that sees the
+  whole image, with untuned hyperparameters.
+- It is usable early: after 16 lines, an eighth of the scan, it has 0.86
+  AUROC, and after 64 lines it is within 0.01 AUROC of its final value. Four
+  classes from one line give 0.80 AUROC; Gordon 2020 reports 0.853 for two
+  classes from one line.
+- The random start line is the piece that matters most: without it the model
+  loses 0.034 balanced accuracy at the full scan and between 0.03 and 0.07
+  at every shorter length. That is above the spread between seeds.
+- The amplitude input helps early (0.03 to 0.04 balanced accuracy between 4
+  and 16 lines) and makes no measurable difference at the end. Flip and noise
+  help by about 0.02. Both effects are of the size of the spread between
+  seeds; treat them as likely, not shown.
+- Augmentation lifts the CNN's balanced accuracy by 0.03 and leaves its
+  AUROC unchanged.
+
+Limits: one dataset and one surface, so nothing here says anything about
+surface independence. The test split has now been scored by nineteen runs;
+choose between variants on validation from here on. The model is still
+trained on per-image labels, so it has never seen a tip change inside a scan.
+
 ## 4. Toward online, surface-independent classification
 
 ### 4.1 Where the field is
