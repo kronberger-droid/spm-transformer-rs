@@ -43,8 +43,13 @@ print $"Job ($env.SLURM_JOB_ID) on ($env.SLURM_NODELIST), GPU ($env.CUDA_VISIBLE
 print $"Code: ($code_dir)"
 print ($settings | table --expand)
 
+# /tmp is not writable inside the container on every node, and rustc needs a
+# temp dir. Keep it next to the build output instead.
+let tmp_dir = ($code_dir | path join "target" "tmp")
+mkdir $tmp_dir
+
 print "\nBuilding with CUDA support..."
-^apptainer exec --nv --bind $"($code_dir):/app" $container sh -c "cd /app && cargo build --release --features cuda --bin spm-transformer"
+^apptainer exec --nv --bind $"($code_dir):/app" --env "TMPDIR=/app/target/tmp" $container sh -c "cd /app && cargo build --release --features cuda --bin spm-transformer"
 if $env.LAST_EXIT_CODE != 0 {
   print "Build failed"
   exit 1
@@ -52,5 +57,5 @@ if $env.LAST_EXIT_CODE != 0 {
 
 let env_args = ($settings | items {|key, value| ["--env" $"($key)=($value)"] } | flatten)
 print "\nTraining..."
-^apptainer exec --nv --bind $"($code_dir):/app" --bind $"($data_dir):/data" ...$env_args $container /app/target/release/spm-transformer
+^apptainer exec --nv --bind $"($code_dir):/app" --bind $"($data_dir):/data" --env "TMPDIR=/app/target/tmp" ...$env_args $container /app/target/release/spm-transformer
 exit $env.LAST_EXIT_CODE
