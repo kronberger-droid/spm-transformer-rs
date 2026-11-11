@@ -1,274 +1,161 @@
-use std::fs::File;
+//! Loading the dataset: label filter, group split, per-line preprocessing.
+//!
+//! Expects the npz written by `py/build_dataset.py`: `images` as raw heights
+//! with one scan line per row, and `scores` with the published per-category
+//! label scores.
+
+use std::{fs::File, sync::Arc};
 
 use anyhow::{bail, Context, Result};
 use burn::{
     data::{dataloader::batcher::Batcher, dataset::Dataset},
     tensor::{backend::Backend, Int, Tensor, TensorData},
 };
+use ndarray::{Array2, Array3};
 use ndarray_npy::NpzReader;
 
-pub struct STMDataset<B: Backend> {
-    pub images: Tensor<B, 3>,      // [num_samples, 128, 128]
-    pub labels: Tensor<B, 1, Int>, // [num_samples]
-    pub num_classes: usize,
-    pub class_weights: Vec<f32>,
+use crate::{
+    labels::{class_of, class_weights, CLASS_NAMES},
+    preprocess::flatten_lines,
+    split::{assign_chunks, Split},
+};
+
+pub const SIDE: usize = 128;
+const PIXELS: usize = SIDE * SIDE;
+
+/// The images of one split, preprocessed, row-major and back to back.
+pub struct Samples {
+    pixels: Vec<f32>,
+    pub targets: Vec<usize>,
+    /// Index of each image in the unfiltered file.
+    pub positions: Vec<usize>,
 }
 
-impl<B: Backend> STMDataset<B> {
-    pub fn from_npz(path: &str, device: &B::Device) -> Result<Self> {
-        // open file and load images
-        let file =
-            File::open(path).context(format!("failed to open {}", path))?;
-
-        let mut npz = NpzReader::new(file)?;
-
-        // Check if labels are i32 handle i64 and return Vec i32 _
-        let images_nd_f32: std::result::Result<ndarray::Array3<f32>, _> =
-            npz.by_name("images");
-
-        let (images_vec_f32, images_shape) = if let Ok(images_nd) =
-            images_nd_f32
-        {
-            let [_n, h, w] = images_nd.shape() else {
-                bail!("Expected 3D Array, got shape {:?}", images_nd.shape())
-            };
-
-            if *h != 128 || *w != 128 {
-                bail!("Expected 128x128 images")
-            }
-            let shape = images_nd.shape().to_vec();
-
-            let vec_f32 = images_nd.into_raw_vec_and_offset().0;
-
-            (vec_f32, shape)
-        } else {
-            let images_nd: ndarray::Array3<f64> = npz.by_name("images")?;
-            let [_n, h, w] = images_nd.shape() else {
-                bail!("Expected 3D Array, got shape {:?}", images_nd.shape())
-            };
-
-            if *h != 128 || *w != 128 {
-                bail!("Expected 128x128 images")
-            }
-
-            let shape = images_nd.shape().to_vec();
-
-            let vec_f32 = images_nd
-                .into_raw_vec_and_offset()
-                .0
-                .iter()
-                .map(|&x| x as f32)
-                .collect();
-
-            (vec_f32, shape)
-        };
-        let images_data = TensorData::new(images_vec_f32, images_shape);
-        let mut images = Tensor::from_data(images_data, device);
-
-        images = Self::normalize_per_scanline(images);
-
-        // Check if labels are i32 handle i64 and return Vec i32 _
-        let labels_nd_f32: std::result::Result<ndarray::Array1<i32>, _> =
-            npz.by_name("labels");
-
-        let (labels_vec_f32, labels_shape) = if let Ok(labels_nd) =
-            labels_nd_f32
-        {
-            let [_n] = labels_nd.shape() else {
-                bail!("Expected 1D Array, got shape {:?}", labels_nd.shape())
-            };
-
-            let shape = labels_nd.shape().to_vec();
-
-            let vec_f32 = labels_nd.into_raw_vec_and_offset().0;
-
-            (vec_f32, shape)
-        } else {
-            let labels_nd: ndarray::Array1<i64> = npz.by_name("labels")?;
-            let [_n] = labels_nd.shape() else {
-                bail!("Expected 1D Array, got shape {:?}", labels_nd.shape())
-            };
-
-            let shape = labels_nd.shape().to_vec();
-
-            let vec_f32 = labels_nd
-                .into_raw_vec_and_offset()
-                .0
-                .iter()
-                .map(|&x| x as i32)
-                .collect();
-
-            (vec_f32, shape)
-        };
-
-        let labels_data = TensorData::new(labels_vec_f32, labels_shape);
-        let labels = Tensor::from_data(labels_data, device);
-
-        let num_classes = Self::compute_num_classes(&labels);
-        let class_weights = Self::compute_weights(&labels, num_classes);
-
-        Ok(STMDataset {
-            images,
-            labels,
-            num_classes,
-            class_weights,
-        })
+impl Samples {
+    fn new() -> Self {
+        Self { pixels: Vec::new(), targets: Vec::new(), positions: Vec::new() }
     }
 
     pub fn len(&self) -> usize {
-        self.labels.dims()[0]
+        self.targets.len()
     }
 
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
+    pub fn image(&self, index: usize) -> &[f32] {
+        &self.pixels[index * PIXELS..(index + 1) * PIXELS]
     }
 
-    pub fn train_val_test_split(
-        path: &str,
-        device: &B::Device,
-        train_ratio: f32,
-        val_ratio: f32,
-        seed: Option<u64>,
-    ) -> Result<(Self, Self, Self)> {
-        let full = Self::from_npz(path, device)?;
-        let n = full.len();
-
-        let mut indices: Vec<usize> = (0..n).collect();
-
-        if let Some(seed) = seed {
-            use rand::{seq::SliceRandom, SeedableRng};
-            let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-            indices.shuffle(&mut rng);
+    /// Every `step`-th image, for quick runs.
+    pub fn every(&self, step: usize) -> Self {
+        let mut out = Self::new();
+        for index in (0..self.len()).step_by(step) {
+            out.pixels.extend_from_slice(self.image(index));
+            out.targets.push(self.targets[index]);
+            out.positions.push(self.positions[index]);
         }
-
-        let indices_i32: Vec<i32> = indices.iter().map(|&i| i as i32).collect();
-
-        let indices_tensor = Tensor::<B, 1, Int>::from_data(
-            TensorData::from(indices_i32.as_slice()),
-            device,
-        );
-
-        let images_shuffled = full.images.select(0, indices_tensor.clone());
-        let labels_shuffled = full.labels.select(0, indices_tensor);
-
-        let train_end = (n as f32 * train_ratio) as usize;
-        let val_end = train_end + (n as f32 * val_ratio) as usize;
-
-        Ok((
-            Self {
-                images: images_shuffled.clone().slice(0..train_end),
-                labels: labels_shuffled.clone().slice(0..train_end),
-                num_classes: full.num_classes,
-                class_weights: full.class_weights.clone(),
-            },
-            Self {
-                images: images_shuffled.clone().slice(train_end..val_end),
-                labels: labels_shuffled.clone().slice(train_end..val_end),
-                num_classes: full.num_classes,
-                class_weights: full.class_weights.clone(),
-            },
-            Self {
-                images: images_shuffled.slice(val_end..n),
-                labels: labels_shuffled.slice(val_end..n),
-                num_classes: full.num_classes,
-                class_weights: full.class_weights.clone(),
-            },
-        ))
+        out
     }
 
-    fn normalize_per_scanline(images: Tensor<B, 3>) -> Tensor<B, 3> {
-        // Input: [num_samples, num_lines, pixels_per_line]
-        // Normalize each scanline independently across the pixel dimension
-
-        let mean = images.clone().mean_dim(2);
-        let variance = images.clone().var(2);
-        let std = variance.sqrt();
-
-        let epsilon = 1e-8;
-        (images - mean) / (std + epsilon)
-    }
-
-    fn compute_num_classes(labels: &Tensor<B, 1, Int>) -> usize {
-        let label_data = labels.clone().into_data();
-        let labels_vec: Vec<i32> =
-            label_data.to_vec().expect("Failed to get labels");
-
-        let max_label = labels_vec.iter().max().unwrap_or(&0);
-        (*max_label as usize) + 1
-    }
-
-    fn compute_weights(
-        labels: &Tensor<B, 1, Int>,
-        num_classes: usize,
-    ) -> Vec<f32> {
-        // Convert labels tensor to Vec<i32>
-        let labels_data = labels.clone().into_data();
-        let labels_vec: Vec<i32> =
-            labels_data.to_vec().expect("Failed to get labels");
-        //Count samples per class
-        let mut class_counts = vec![0usize; num_classes];
-        for &label in &labels_vec {
-            if label >= 0 && (label as usize) < num_classes {
-                class_counts[label as usize] += 1;
-            }
+    pub fn class_counts(&self) -> Vec<usize> {
+        let mut counts = vec![0; CLASS_NAMES.len()];
+        for &t in &self.targets {
+            counts[t] += 1;
         }
-
-        // Compute weights: inverse frequency normalized
-        let total_samples = labels_vec.len() as f32;
-        let weights: Vec<f32> = class_counts
-            .iter()
-            .map(|&count| {
-                if count > 0 {
-                    total_samples / (count as f32 * num_classes as f32)
-                } else {
-                    0.0
-                }
-            })
-            .collect();
-
-        weights
+        counts
     }
 }
 
-impl<B: Backend> Dataset<STMItem> for STMDataset<B> {
+pub struct Splits {
+    pub train: Arc<Samples>,
+    pub valid: Arc<Samples>,
+    pub test: Arc<Samples>,
+    /// Inverse-frequency weights from the training split only.
+    pub class_weights: Vec<f32>,
+    /// Images in the file, and how many the label filter kept.
+    pub total: usize,
+    pub kept: usize,
+}
+
+pub struct SplitConfig {
+    pub chunk: usize,
+    pub train_ratio: f32,
+    pub val_ratio: f32,
+    pub seed: u64,
+}
+
+pub fn load(path: &str, config: &SplitConfig) -> Result<Splits> {
+    let file = File::open(path).with_context(|| format!("failed to open {path}"))?;
+    let mut npz = NpzReader::new(file)?;
+
+    let images: Array3<f32> = npz.by_name("images").context("reading `images`")?;
+    let scores: Array2<f32> = npz
+        .by_name("scores")
+        .context("reading `scores`; the file must come from py/build_dataset.py")?;
+
+    let (total, h, w) = images.dim();
+    if h != SIDE || w != SIDE {
+        bail!("expected {SIDE}x{SIDE} images, got {h}x{w}");
+    }
+    if scores.nrows() != total {
+        bail!("{} score rows for {total} images", scores.nrows());
+    }
+
+    let assignment = assign_chunks(total, config.chunk, config.train_ratio, config.val_ratio, config.seed);
+    let images = images.as_standard_layout();
+    let raw = images.as_slice().context("images are not contiguous")?;
+
+    let (mut train, mut valid, mut test) = (Samples::new(), Samples::new(), Samples::new());
+    for position in 0..total {
+        let row = scores.row(position);
+        let Some(class) = class_of(row.as_slice().context("scores are not contiguous")?) else {
+            continue;
+        };
+        let samples = match assignment[position] {
+            Split::Train => &mut train,
+            Split::Valid => &mut valid,
+            Split::Test => &mut test,
+        };
+        samples.pixels.extend_from_slice(&raw[position * PIXELS..(position + 1) * PIXELS]);
+        samples.targets.push(class);
+        samples.positions.push(position);
+    }
+
+    for samples in [&mut train, &mut valid, &mut test] {
+        flatten_lines(&mut samples.pixels, SIDE);
+    }
+
+    let kept = train.len() + valid.len() + test.len();
+    let class_weights = class_weights(&train.targets, CLASS_NAMES.len());
+    Ok(Splits {
+        train: Arc::new(train),
+        valid: Arc::new(valid),
+        test: Arc::new(test),
+        class_weights,
+        total,
+        kept,
+    })
+}
+
+#[derive(Clone)]
+pub struct STMDataset {
+    samples: Arc<Samples>,
+}
+
+impl STMDataset {
+    pub fn new(samples: Arc<Samples>) -> Self {
+        Self { samples }
+    }
+}
+
+impl Dataset<STMItem> for STMDataset {
     fn get(&self, index: usize) -> Option<STMItem> {
-        if index >= self.len() {
-            return None;
-        }
-
-        let image_tensor = self.images.clone().slice(index..index + 1);
-        let label_tensor = self.labels.clone().slice(index..index + 1);
-
-        let image_data = image_tensor.into_data();
-        let label_data = label_tensor.into_data();
-
-        let image = image_data
-            .to_vec::<f32>()
-            .expect("There should be an image available");
-
-        let label_vec = label_data
-            .to_vec::<i32>()
-            .expect("There should be an label available");
-
-        let label = label_vec[0];
-
-        Some(STMItem { image, label })
+        (index < self.samples.len()).then(|| STMItem {
+            image: self.samples.image(index).to_vec(),
+            label: self.samples.targets[index] as i32,
+        })
     }
 
     fn len(&self) -> usize {
-        self.labels.dims()[0]
-    }
-
-    fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    fn iter(&self) -> burn::data::dataset::DatasetIterator<'_, STMItem>
-    where
-        Self: Sized,
-    {
-        todo!()
+        self.samples.len()
     }
 }
 
@@ -284,41 +171,18 @@ pub struct STMItem {
     pub label: i32,
 }
 
-#[derive(Clone)]
-pub struct STMBatcher<B: Backend> {
-    _device: B::Device,
-}
+#[derive(Clone, Default)]
+pub struct STMBatcher;
 
-impl<B: Backend> STMBatcher<B> {
-    pub fn new(device: B::Device) -> Self {
-        Self { _device: device }
-    }
-}
-
-impl<B: Backend> Batcher<B, STMItem, STMBatch<B>> for STMBatcher<B> {
+impl<B: Backend> Batcher<B, STMItem, STMBatch<B>> for STMBatcher {
     fn batch(&self, items: Vec<STMItem>, device: &B::Device) -> STMBatch<B> {
         let batch_size = items.len();
+        let images: Vec<f32> = items.iter().flat_map(|item| item.image.iter().copied()).collect();
+        let labels: Vec<i32> = items.iter().map(|item| item.label).collect();
 
-        // Collect images into flat Vector
-        let images_vec: Vec<f32> = items
-            .iter()
-            .flat_map(|item| item.image.iter().copied())
-            .collect();
-
-        // Collect all labels into flat Vector
-        let labels_vec: Vec<i32> =
-            items.iter().map(|item| item.label).collect();
-
-        // Convert to tensors
-        let images = Tensor::from_data(
-            TensorData::new(images_vec, [batch_size, 128, 128]),
-            device,
-        );
-        let targets = Tensor::from_data(
-            TensorData::new(labels_vec, [batch_size]),
-            device,
-        );
-
-        STMBatch { images, targets }
+        STMBatch {
+            images: Tensor::from_data(TensorData::new(images, [batch_size, SIDE, SIDE]), device),
+            targets: Tensor::from_data(TensorData::new(labels, [batch_size]), device),
+        }
     }
 }

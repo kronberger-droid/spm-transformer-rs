@@ -2,7 +2,6 @@ use burn::{
     config::Config,
     module::{Module, Param},
     nn::{
-        loss::CrossEntropyLossConfig,
         transformer::{
             TransformerEncoder, TransformerEncoderConfig,
             TransformerEncoderInput,
@@ -10,14 +9,14 @@ use burn::{
         Dropout, DropoutConfig, Embedding, EmbeddingConfig, LayerNorm,
         LayerNormConfig, Linear, LinearConfig,
     },
-    tensor::{
-        backend::{AutodiffBackend, Backend},
-        Distribution, Int, Tensor,
-    },
-    train::{ClassificationOutput, TrainOutput, TrainStep, ValidStep},
+    tensor::{backend::Backend, Distribution, Tensor},
 };
 
-use crate::data::STMBatch;
+/// A model that maps a batch of scans `[batch, lines, pixels]` to class
+/// logits `[batch, classes]`. The training loop only knows this.
+pub trait Classifier<B: Backend> {
+    fn forward(&self, scans: Tensor<B, 3>) -> Tensor<B, 2>;
+}
 
 #[derive(Config, Debug)]
 pub struct ScanLineEncoderConfig {
@@ -40,15 +39,10 @@ pub struct ScanLineEncoder<B: Backend> {
     norm: LayerNorm<B>,
     classifier: Linear<B>,
     dropout: Dropout,
-    class_weights: Option<Vec<f32>>,
 }
 
 impl ScanLineEncoderConfig {
-    pub fn init<B: Backend>(
-        &self,
-        device: &B::Device,
-        class_weights: Option<Vec<f32>>,
-    ) -> ScanLineEncoder<B> {
+    pub fn init<B: Backend>(&self, device: &B::Device) -> ScanLineEncoder<B> {
         ScanLineEncoder {
             line_embedding: LinearConfig::new(
                 self.pixels_per_line,
@@ -78,13 +72,12 @@ impl ScanLineEncoderConfig {
             classifier: LinearConfig::new(self.d_model, self.num_classes)
                 .init(device),
             dropout: DropoutConfig::new(self.dropout).init(),
-            class_weights,
         }
     }
 }
 
-impl<B: Backend> ScanLineEncoder<B> {
-    pub fn forward(&self, scans: Tensor<B, 3>) -> Tensor<B, 2> {
+impl<B: Backend> Classifier<B> for ScanLineEncoder<B> {
+    fn forward(&self, scans: Tensor<B, 3>) -> Tensor<B, 2> {
         // Input: [batch_size, num_lines, pixels_per_line], e.g., [32, 128, 128]
         let [batch_size, num_lines, _] = scans.dims();
 
@@ -116,58 +109,11 @@ impl<B: Backend> ScanLineEncoder<B> {
         let x = self.transformer.forward(input);
 
         // Extract CLS token for classification: [batch, num_lines+1, d_model] -> [batch, d_model]
-        let cls = x.slice([0..batch_size, 0..1]).squeeze();
+        let d_model = x.dims()[2];
+        let cls = x.slice([0..batch_size, 0..1]).reshape([batch_size, d_model]);
 
         // Final classification: [batch, d_model] -> [batch, num_classes]
         let cls = self.norm.forward(cls);
         self.classifier.forward(cls)
-    }
-
-    pub fn forward_classification(
-        &self,
-        images: Tensor<B, 3>,
-        targets: Tensor<B, 1, Int>,
-        class_weights: Option<Vec<f32>>,
-    ) -> ClassificationOutput<B> {
-        // Forward pass through model
-        let output = self.forward(images); // [batch, num_classes]
-
-        // Compute cross-entropy loss
-        let loss = CrossEntropyLossConfig::new()
-            .with_weights(class_weights)
-            .init(&output.device())
-            .forward(output.clone(), targets.clone());
-
-        ClassificationOutput {
-            loss,
-            output,
-            targets,
-        }
-    }
-}
-
-impl<B: AutodiffBackend> TrainStep<STMBatch<B>, ClassificationOutput<B>>
-    for ScanLineEncoder<B>
-{
-    fn step(&self, item: STMBatch<B>) -> TrainOutput<ClassificationOutput<B>> {
-        let item = self.forward_classification(
-            item.images,
-            item.targets,
-            self.class_weights.clone(),
-        );
-
-        TrainOutput::new(self, item.loss.backward(), item)
-    }
-}
-
-impl<B: Backend> ValidStep<STMBatch<B>, ClassificationOutput<B>>
-    for ScanLineEncoder<B>
-{
-    fn step(&self, item: STMBatch<B>) -> ClassificationOutput<B> {
-        self.forward_classification(
-            item.images,
-            item.targets,
-            self.class_weights.clone(),
-        )
     }
 }
