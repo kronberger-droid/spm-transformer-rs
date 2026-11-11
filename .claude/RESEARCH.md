@@ -264,6 +264,41 @@ Reading it:
 - 0.934 / 0.785 on this test split is now the reference for the sequence
   model. Run it with `MODEL=transformer` through the same job script.
 
+Checks on this run:
+
+- scikit-learn reproduces balanced accuracy, macro one-vs-rest AUROC and the
+  confusion matrix from the run's prediction files to six decimals
+  (`py/dataset_checks/05_crosscheck_predictions.py`).
+- The `position` column of this run's prediction files is wrong: the loader
+  ran with eight workers and does not keep dataset order. Fixed afterwards by
+  carrying the position through the batch; use targets and logits from job
+  980709, not positions.
+- One seed. `--seed` also drove the split in this run and nothing seeded the
+  weights. `--split-seed` now exists for a fixed split across seeds.
+- The test split has been scored once. Further tuning of the CNN selects on
+  validation only.
+
+### 3.9 The `vit-cnn-tokenizer` branch
+
+That branch (on GitHub and checked out on the cluster, not merged here) adds
+a per-line `CnnTokenizer` and a `SequentialScanLineEncoder` with a causal
+mask. Two things to fix before comparing it with the control:
+
+- **The mask is inverted.** `create_causal_mask` sets `true` on and below
+  the diagonal. Burn's attention fills scores with the minimum float where
+  the mask is `true` (`burn-nn` 0.19.1, `mha.rs`, `attn_weights`), so `true`
+  means "may not attend". Each position therefore sees only later lines, and
+  the last one sees nothing. `generate_autoregressive_mask` in `burn-nn`
+  gives the intended mask.
+- **The read-out is a CLS token at position 0.** With a correct causal mask
+  that token sees only itself, and the classifier would get no input. It
+  trained on the branch only because the inverted mask let position 0 see the
+  whole scan. A causal model has to read out from the lines themselves: the
+  last one, or better every one with a loss on each (4.3, direction 2).
+
+It also still carries the old pipeline (six classes, `1e-8` epsilon, random
+split, plain accuracy).
+
 After the chunked split, 13 % of validation images still have a training
 image correlated above 0.9 (0.1 % above 0.99), down from 62 % (16 %). Those
 pairs sit about 100 file positions apart and share a class in only 80 % of
