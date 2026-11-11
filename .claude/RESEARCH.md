@@ -1,15 +1,18 @@
 # Research: why the reproduction fell short, and what to build instead
 
 Written 2026-11-11. Every source cited here is in the Zotero collection
-"Line-wise tip-state classification" (key `6ZX5TQQG`, 57 items). Nothing
-outside that collection is used.
+"Line-wise tip-state classification" (key `6ZX5TQQG`, 58 items). No
+literature outside that collection is used; the other inputs are this repo,
+the scratch repo `transformer-line-classification`, the dataset file and the
+cluster logs.
 
 How far each claim was checked:
 
 - **[read]** I read the full text (Gordon 2020, all 18 pages).
 - **[measured]** Measured on `processed_data.npz` (SHA-256 `9c56e4c9…adbf`,
   identical on the cluster and in the old LFS history of the scratch repo) or
-  taken from the cluster training logs.
+  taken from the cluster training logs. The scripts are in
+  `py/dataset_checks/`; they need numpy and matplotlib.
 - **[agent]** Measured by a research agent on the authors' published `.mat`
   file or quoted by it from a paper's source. Not rechecked by me.
 - **[abstract]** Known from the abstract only. Treat as a pointer, not as a
@@ -29,13 +32,14 @@ regularisation sweep could not have moved any of them:
 5. The labels are an argmax over soft multi-label scores, on images the paper
    threw out.
 
-On top of that the split leaks near-identical copies into validation, so 66 %
-is an upper estimate.
+On top of that the split puts near-identical copies of 62 % of the validation
+images into training, so 66 % is most likely an overestimate.
 
 For the actual goal (online, history-aware, surface-independent) the
-literature has a real gap: nobody has followed up line-wise classification
-since 2020, and no tip-state paper tests on a surface it was not trained on.
-The useful ideas are in section 4.
+literature search found a gap: no follow-up to line-wise classification since
+2020, and no tip-state paper that tests on a surface it was not trained on.
+Section 4.1 says how that search was done and where it could have missed
+something. The useful ideas are in section 4.
 
 ## 2. What the paper reports
 
@@ -89,7 +93,7 @@ Points that matter for comparing against it:
 | Labels | single-state images only | argmax over soft scores |
 | Flattening | yes | none |
 | Line scaling | unit variance | epsilon-dominated, see 3.3 |
-| Augmented copies across the split | impossible by construction | 97 % of validation images have a sibling in train [measured] |
+| Augmented copies across the split | impossible by construction | 62 % of validation images have a near-duplicate in train [measured, 3.2] |
 
 `REFERENCE.md`, `PROGRESS.md` and `EXPERIMENTS.md` state "4 classes
 (auto-detected)" with weights `[2.845, 0.569, 1.478, 0.823]`. The logs
@@ -106,22 +110,40 @@ would give, but no run used it; the runs used
   mostly in runs of four. This matches the published record, "Augmented
   Training Data of H:Si(100)", whose description names crops, pans, zooms,
   rotations and noise [agent].
-- **Rows are scan lines.** Tip-change shears and line glitches run full-width
-  and horizontal in the rendered images. A research agent inferred the opposite
-  (transposed) from a smoothness argument on the `.mat` file; the images
-  overrule it, and the smoothness argument fails because of the tilt in 3.4.
-  Note that the npz stores int64 labels while `py/mat_to_npz.py` writes int32,
-  so the file was not made by the script as it stands. Check orientation by eye
-  before trusting a regenerated file.
-- **No arbitrary rotations.** Every shear is horizontal, so the slow-scan axis
-  is intact, which a line-sequence model needs.
+- **Rows are scan lines in this file.** Adjacent rows differ twice as much as
+  adjacent pixels inside a row (median ratio 2.06, above 1 in 96.5 % of
+  images), and the strongest coherent full-width jump lies between rows, not
+  columns, in 95 % of images. Rendered samples show the same: shears and line
+  glitches are horizontal.
+- **The conversion script may not reproduce this file.** A research agent
+  traced the indexing of `py/mat_to_npz.py` against the published `.mat` and
+  concluded that it yields transposed images [agent]. The npz also stores
+  int64 labels where the script writes int32, so it was made by a different
+  version. Check orientation with the ratio above before trusting a
+  regenerated file.
+- **No sign of arbitrary-angle rotation, but not settled.** The published
+  record lists rotations among its augmentations [agent]. In this file the
+  line-noise axis is the row axis in 95 % of images, and lattice orientations
+  cluster at a few angles instead of spreading evenly. Class 3 is the
+  exception at 85 %. Rotations by 180° or flips would be invisible to these
+  tests; some 90° rotations in the remaining 5 % cannot be excluded.
+- **The random split leaks.** With a 70/15/15 shuffle, 62 % of validation
+  images have a training image within twelve file positions that correlates
+  above 0.9 with them at full resolution (47 % above 0.95, 16 % above 0.99).
+  A further 17 % of a 1500-image sample match a flipped neighbour. The shuffle
+  here is numpy's with seed 42, not Burn's, so the Rust figure will differ
+  slightly.
+- **Near-duplicates disagree on the label.** Of the pairs above 0.9, 17 %
+  carry different labels. That is a floor on label noise that no model can
+  get under with these labels.
 - **Labels are soft in the source.** The published `y` holds fractional scores
   per category, apparently means over human labellers. Only 56 % of images are
   strictly one-hot, 29 % are argmax ties (numpy picks the lowest index), and
   18 % carry a tip-change score [agent].
 - **Which index is which class is unresolved.** By eye, 3 is rows and 4 and 5
-  are tip change and defects. An older toolbox by the same author orders the
-  categories asymmetries, atoms, dimers, rows, tip change, bad/blurry [agent],
+  are tip change and defects. An older toolbox by the same author
+  (SPM-Toolbox, in the collection) orders the categories asymmetries, atoms,
+  dimers, rows, tip change, bad/blurry [agent],
   which would make the 1+2 merge "atoms + dimers", not the paper's
   "asymmetries + dimers". Settle this before merging anything.
 
@@ -137,9 +159,10 @@ would give, but no run used it; the runs used
 | After the "normalisation" | 0.05 | 0.09 | 0.21 | 0.60 | 0.98 |
 
 The median line reaches the model with a standard deviation of 0.21 instead
-of 1, and 15 % of lines arrive below 0.1. The quiet lines are the ones with
-small corrugation, which is where atomic resolution lives. Use an epsilon
-relative to the data (or rescale to nanometres first).
+of 1, and 15 % of lines arrive below 0.1. My expectation, not tested, is that
+this hurts most on flat terraces with small corrugation, where the lattice is
+the only signal. Use an epsilon relative to the data (or rescale to
+nanometres first).
 
 ### 3.4 Missing flattening
 
@@ -163,10 +186,10 @@ Best validation accuracy per run, from the cluster checkpoints [measured]:
 | 0.05 | 0.20 | 60.5 | 71.4 |
 | 0.10 | 0.15 | 65.1 | 74.8 |
 
-More regularisation lowered training and validation accuracy together. With
-leaked siblings in validation, part of the "generalisation" being measured is
-memorisation, which regularisation removes. The sweep says the limit is not
-regularisation strength.
+More regularisation lowered training and validation accuracy together, so the
+limit is not regularisation strength. One possible reason, untested: with
+near-duplicates on both sides of the split, part of the validation score is
+memorisation, which regularisation removes.
 
 ### 3.6 The Python scratch repo
 
@@ -199,11 +222,19 @@ Each step is one change, so its effect is readable.
 
 ### 4.1 Where the field is
 
-- **Line-wise classification has no successor.** None of the papers citing
-  Gordon 2020 classifies from partial scans [agent, citation-graph search].
-  Later work uses full images inside automation stacks: Diao 2023, Zhu 2024,
-  Okuyama 2025 [abstract].
-- **No tip-state paper holds out a surface.** Gordon 2019 retrains per surface
+How the search was done [agent]: forward citations of Gordon 2020, Gordon
+2019, Rashidi 2018, Alldritt 2022 and Krull 2020 through OpenAlex (310 unique
+citing works), screened by title and abstract, plus keyword queries. The
+arXiv keyword search was rate-limited after three queries. A paper that does
+line-wise or cross-surface work without saying so in its abstract, or a
+preprint not yet indexed, would have been missed. Read "not found" below with
+that in mind.
+
+- **No successor to line-wise classification was found.** None of the 27
+  indexed papers citing Gordon 2020 mentions partial scans, scan lines or a
+  rolling window in its abstract. Later work uses full images inside
+  automation stacks: Diao 2023, Zhu 2024, Okuyama 2025 [abstract].
+- **No tip-state paper was found that holds out a surface.** Gordon 2019 retrains per surface
   [abstract]. The closest is Kolev 2026, which adapts a defect classifier to an
   unseen surface from as little as one labelled example [abstract].
 - **Hand-built cues compete with trained models.** Barker 2024 matches a
@@ -241,7 +272,12 @@ second kind, from your own logs or from simulation.
    [abstract]. Forward/backward agreement as a tip cue in STM has no published
    validation; the nearest are AFM uses (Kubo 2023, Liu 2026, Pan 2026)
    [abstract]. The Nottingham file has one channel, so this needs your own
-   data.
+   data. The report's outlook also names step heights and contrast. Both need
+   the physical height scale, which per-line unit-variance scaling throws
+   away: keep each line's standard deviation (in nanometres, as a logarithm)
+   as an extra input next to the scaled line. A step of known height is then
+   a calibration feature, and corrugation amplitude is the contrast. I found
+   no paper using either as a tip-state input.
 2. **A convolutional front end and a causal model with a loss on every
    line.** Low to medium effort. One linear projection of a 128-pixel line is
    not shift-invariant, so a lattice shifted by a pixel is a new pattern to
@@ -253,8 +289,8 @@ second kind, from your own logs or from simulation.
    comparison; ROCKET (Dempster 2019) is a near-free baseline [abstract].
    Supervising every line, not only the last, avoids the early-line drift
    Gordon describes.
-3. **Tip-change detection as its own module.** Low effort, and the literature
-   is empty. Gordon notes that spikes in the single-line network's output mark
+3. **Tip-change detection as its own module.** Low effort, and the search
+   found nothing on it. Gordon notes that spikes in the single-line network's output mark
    tip changes but had no labels to quantify it [read]. A change statistic on
    line-to-line residuals can reset the classifier's history. The nearest
    published idea is a Kalman filter along the slow axis with per-line
@@ -303,9 +339,17 @@ and the comparison only means something after the steps in 3.7.
 - The class behind each label index.
 - The soft-label statistics and the "about 10.6k one-hot images" figure: from
   the agent's partial read of the published file.
-- Whether the Rust shuffle with seed 42 leaks exactly 97 %; that number is
-  from a numpy shuffle over the same file and approximate blocks of four.
-- Everything marked [abstract]. Read the paper before building on it.
+- The leakage figure for Burn's own shuffle; 62 % is from a numpy shuffle
+  over the same file.
+- Whether the file contains 90° rotations, and whether `py/mat_to_npz.py`
+  transposes when run on the published `.mat`.
+- The absence claims in 4.1, which rest on abstract screening.
+- Everything marked [abstract]. Read the paper before building on it. Barker
+  2024 carries the top-ranked direction and has a PDF in the collection, so
+  it is the first to read.
+- `README.md`, `REFERENCE.md`, `PROGRESS.md` and `EXPERIMENTS.md` still say
+  four classes and carry estimated scores with no source. They were left
+  unchanged.
 - What score a correct 2D CNN reaches on this file. Until step 5 of 3.7 runs,
   the share of the gap owed to the transformer itself is unknown.
 
@@ -315,7 +359,8 @@ All in Zotero collection `6ZX5TQQG`.
 
 SPM tip state and automation: Gordon 2020 (10.1088/2632-2153/ab42ec);
 Gordon 2019 (10.1063/1.5099590); dataset "Augmented Training Data of
-H:Si(100)" (10.25412/iop.9767282.v1); Rashidi 2018 (10.1021/acsnano.8b02208);
+H:Si(100)" (10.25412/iop.9767282.v1); SPM-Toolbox
+(github.com/OGordon100/SPM-Toolbox); Rashidi 2018 (10.1021/acsnano.8b02208);
 Krull 2020 (10.1038/s42005-020-0317-3); Alldritt 2022
 (10.1016/j.cpc.2021.108258); Barker 2024 (10.1021/acsnano.3c10597); Barker
 2025 (10.3762/bjnano.16.99); Li 2026 (10.1088/1361-6501/aeb965); Diao 2023
