@@ -4,3 +4,4 @@ data
 .envrc
 checkpoints/
 __pycache__
+.claude/
