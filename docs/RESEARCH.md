@@ -354,6 +354,54 @@ surface independence. The test split has now been scored by nineteen runs;
 choose between variants on validation from here on. The model is still
 trained on per-image labels, so it has never seen a tip change inside a scan.
 
+### 3.11 Synthetic tip changes (2026-11-11)
+
+`spm-transformer --splice-eval <run>` scores a trained causal model on
+spliced test scans (`src/splice.rs`): lines above a cut from one scan, lines
+below from another, cut at line 32, 48, 64, 80 or 96. One splice per test
+scan with a partner of a different class ("change", 1658 scans) and one with
+a partner of the same class ("control"). Partners come from a different chunk
+of the file. Run on the twelve causal models of 3.10; means over three seeds.
+`slurm/summarize_splice.nu` prints the tables.
+
+Full causal model, class change:
+
+| Lines after the cut | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| Predicts the new class (balanced) | 0.14 | 0.14 | 0.15 | 0.17 | 0.19 | 0.21 |
+| Same lines with nothing in front | 0.59 | 0.61 | 0.63 | 0.65 | 0.67 | 0.67 |
+
+Of the scans classified correctly on the last line before the cut (75 %),
+76 % have not settled on the new class 32 lines later, and 59 % of all
+spliced scans still predict the old class at that point. Where the model
+does switch, it takes a median of 5 lines.
+
+Reading it:
+
+- The model does not follow a tip change. The lines after the cut carry the
+  information: with nothing in front of them the same model gets 0.59 from
+  one line and 0.67 from 32. With the old scan in front it gets 0.14 and
+  0.21, below the 0.25 of guessing, since it keeps predicting the old class.
+- It reacts to a class change about as often as to a change of scene alone:
+  the prediction moves within 8 lines in 24 % of the change splices and in
+  18 % of the controls.
+- None of the switches of 3.10 matters here. Amplitude input, augmentation
+  and the random start line leave these numbers within 0.02.
+- On the control, accuracy 32 lines after the cut is 0.74, the level of an
+  unspliced scan at that length. A new scene alone does not hurt.
+
+This is the behaviour Gordon 2020 describes for cumulative averaging, and it
+follows from the training data: every scan has one label, so trusting the
+history is always right. Two ways out, not exclusive: train on splices with
+per-line labels, or detect the change separately and reset the history, for
+which the fresh-start row is the ceiling.
+
+Caveats: a splice changes area, lattice angle and scale along with the class,
+and real tip changes keep the area. Lines are flattened and scaled one by
+one, so the height jump of a real tip change is absent on both sides. The
+3,328 images of the file with a tip-change label are real examples and have
+not been used.
+
 ## 4. Toward online, surface-independent classification
 
 ### 4.1 Where the field is

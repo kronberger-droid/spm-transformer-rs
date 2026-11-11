@@ -5,6 +5,7 @@ mod metrics;
 mod model;
 mod preprocess;
 mod sequential;
+mod splice;
 mod split;
 
 use std::{
@@ -18,7 +19,7 @@ use anyhow::{Context, Result};
 use burn::{
     backend::Autodiff,
     data::dataloader::{DataLoader, DataLoaderBuilder},
-    module::AutodiffModule,
+    module::{AutodiffModule, Module},
     nn::loss::CrossEntropyLossConfig,
     optim::{AdamWConfig, GradientsParams, Optimizer},
     prelude::ToElement,
@@ -31,7 +32,7 @@ use burn::{
 use chrono::Local;
 use clap::{Parser, ValueEnum};
 use rand::{rngs::StdRng, Rng, SeedableRng};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     cnn::ImageCnnConfig,
@@ -55,7 +56,7 @@ type MyAutodiffBackend = Autodiff<MyBackend>;
 /// Numbers of lines seen at which a causal model is scored.
 const LINE_STEPS: [usize; 11] = [1, 2, 4, 8, 16, 24, 32, 48, 64, 96, 128];
 
-#[derive(ValueEnum, Clone, Copy, Debug, Serialize, PartialEq)]
+#[derive(ValueEnum, Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum ModelKind {
     /// Full-image CNN of Gordon 2020: the control.
@@ -66,7 +67,7 @@ enum ModelKind {
     Sequential,
 }
 
-#[derive(Parser, Debug, Serialize)]
+#[derive(Parser, Debug, Serialize, Deserialize)]
 #[command(version, about, long_about = None)]
 struct Args {
     #[arg(long, env = "MODEL", value_enum, default_value_t = ModelKind::Cnn)]
@@ -159,6 +160,13 @@ struct Args {
     // Checkpoints and Logging
     #[arg(long, env = "CHECKPOINT_BASE_DIR", default_value_t = String::from("./checkpoints"))]
     checkpoint_base_dir: String,
+
+    /// Do not train. Load the run in this directory (its `config.json` and
+    /// `model.mpk`) and score it on spliced test scans; see `src/splice.rs`.
+    /// Only `--data-path` is taken from the command line.
+    #[arg(long)]
+    #[serde(default, skip_serializing)]
+    splice_eval: Option<PathBuf>,
 }
 
 fn create_checkpoint_dir(base_dir: &str) -> Result<PathBuf> {
@@ -466,6 +474,123 @@ where
     Ok(())
 }
 
+fn sequential_config(args: &Args) -> CausalLineEncoderConfig {
+    CausalLineEncoderConfig::new(
+        args.d_model.unwrap_or(128),
+        args.num_heads.unwrap_or(4),
+        args.num_layers.unwrap_or(3),
+        SIDE,
+        CLASS_NAMES.len(),
+    )
+    .with_dropout(args.dropout.unwrap_or(0.1))
+    .with_use_amplitude(args.amplitude)
+}
+
+/// The class a causal model predicts after every line, for scans built by
+/// `build` from each pair: one `Vec` of `lines` entries per pair.
+fn predict_lines<B, M>(
+    model: &M,
+    pairs: &[splice::Pair],
+    build: impl Fn(&splice::Pair) -> (Vec<f32>, Vec<f32>),
+    lines: usize,
+    device: &B::Device,
+) -> Result<Vec<Vec<usize>>>
+where
+    B: Backend,
+    M: Classifier<B>,
+{
+    use burn::tensor::{Tensor, TensorData};
+
+    let mut out = Vec::with_capacity(pairs.len());
+    for batch in pairs.chunks(64) {
+        let (mut pixels, mut amplitudes) = (Vec::new(), Vec::new());
+        for pair in batch {
+            let (p, a) = build(pair);
+            pixels.extend(p);
+            amplitudes.extend(a);
+        }
+        let scans = Scans {
+            lines: Tensor::from_data(TensorData::new(pixels, [batch.len(), lines, SIDE]), device),
+            amplitudes: Tensor::from_data(TensorData::new(amplitudes, [batch.len(), lines]), device),
+        };
+        let per_line = model
+            .forward_lines(scans)
+            .context("the splice evaluation needs a model with a prediction per line")?;
+        let classes = per_line.argmax(2).into_data().convert::<i64>().to_vec::<i64>().unwrap();
+        out.extend(classes.chunks(lines).map(|c| c.iter().map(|&v| v as usize).collect()));
+    }
+    Ok(out)
+}
+
+/// Score the run in `run_dir` on spliced test scans and write `splice.json`
+/// next to its other results.
+fn splice_eval(run_dir: &Path, data_path: &str) -> Result<()> {
+    let config = File::open(run_dir.join("config.json")).with_context(|| format!("no config.json in {}", run_dir.display()))?;
+    let mut args: Args = serde_json::from_reader(config).context("reading the run's config.json")?;
+    args.data_path = data_path.to_string();
+    anyhow::ensure!(
+        args.model == ModelKind::Sequential,
+        "the run is a {:?} model; only the sequential model predicts per line",
+        args.model
+    );
+
+    let device = Default::default();
+    let splits = data::load(
+        &args.data_path,
+        &SplitConfig {
+            chunk: args.split_chunk,
+            train_ratio: args.train_ratio,
+            val_ratio: args.val_ratio,
+            seed: args.split_seed,
+        },
+    )?;
+    let model = sequential_config(&args)
+        .init::<MyBackend>(&device)
+        .load_file(run_dir.join("model"), &CompactRecorder::new(), &device)
+        .context("loading the model")?;
+
+    let test = &splits.test;
+    let fresh_lines = *splice::AFTER.last().unwrap();
+    // The pairs depend on the split only, so every run on one split is
+    // scored on the same splices.
+    let mut rng = StdRng::seed_from_u64(args.split_seed);
+    let mut results = serde_json::Map::new();
+
+    for (name, same_class, what) in [
+        ("change", false, "bottom scan of a different class"),
+        ("control", true, "bottom scan of the same class"),
+    ] {
+        let pairs = splice::pairs(test, args.split_chunk, same_class, &mut rng);
+        let predictions = predict_lines(&model, &pairs, |p| splice::assemble(test, p), SIDE, &device)?;
+        let fresh = predict_lines(&model, &pairs, |p| splice::fresh_start(test, p, fresh_lines), fresh_lines, &device)?;
+        let report = splice::report(&pairs, &test.targets, &predictions, &fresh, CLASS_NAMES.len());
+
+        println!("\n{name}: {} spliced scans, {what}", report.pairs);
+        for b in &report.before {
+            println!("  {:3} lines before the cut   predicts the top class {:.3}", b.lines, b.accuracy);
+        }
+        for a in &report.after {
+            println!(
+                "  {:3} lines after the cut    predicts the bottom class {:.3}   still the top class {:.3}   fresh start {:.3}",
+                a.lines, a.new_class, a.old_class, a.fresh_start
+            );
+        }
+        if !same_class {
+            println!("  right on the last line before the cut: {:.3}; of those:", report.right_before);
+            match report.median_delay {
+                Some(d) => println!("    median lines until the bottom class holds, where it does: {d}"),
+                None => println!("    the bottom class never holds within {fresh_lines} lines"),
+            }
+            println!("    not switched within {fresh_lines} lines: {:.3}", report.not_switched);
+        }
+        println!("  prediction 8 lines after differs from the last line before: {:.3}", report.prediction_changed);
+        results.insert(name.to_string(), serde_json::to_value(&report)?);
+    }
+
+    serde_json::to_writer_pretty(File::create(run_dir.join("splice.json"))?, &results)?;
+    Ok(())
+}
+
 /// Every n-th image of `samples`, for quick runs.
 fn subsample(samples: &Arc<Samples>, every: usize) -> Arc<Samples> {
     if every <= 1 {
@@ -476,6 +601,9 @@ fn subsample(samples: &Arc<Samples>, every: usize) -> Arc<Samples> {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(run_dir) = &args.splice_eval {
+        return splice_eval(run_dir, &args.data_path);
+    }
 
     let dir = create_checkpoint_dir(&args.checkpoint_base_dir).context("creating the checkpoint directory")?;
     serde_json::to_writer_pretty(File::create(dir.join("config.json"))?, &args)?;
@@ -542,16 +670,7 @@ fn main() -> Result<()> {
             train(model, &splits, &train_samples, &augment, &args, &dir, &device)
         }
         ModelKind::Sequential => {
-            let model = CausalLineEncoderConfig::new(
-                args.d_model.unwrap_or(128),
-                args.num_heads.unwrap_or(4),
-                args.num_layers.unwrap_or(3),
-                SIDE,
-                classes,
-            )
-            .with_dropout(args.dropout.unwrap_or(0.1))
-            .with_use_amplitude(args.amplitude)
-            .init::<MyAutodiffBackend>(&device);
+            let model = sequential_config(&args).init::<MyAutodiffBackend>(&device);
             train(model, &splits, &train_samples, &augment, &args, &dir, &device)
         }
     }
