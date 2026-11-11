@@ -1,0 +1,354 @@
+# Research: why the reproduction fell short, and what to build instead
+
+Written 2026-11-11. Every source cited here is in the Zotero collection
+"Line-wise tip-state classification" (key `6ZX5TQQG`, 57 items). Nothing
+outside that collection is used.
+
+How far each claim was checked:
+
+- **[read]** I read the full text (Gordon 2020, all 18 pages).
+- **[measured]** Measured on `processed_data.npz` (SHA-256 `9c56e4c9…adbf`,
+  identical on the cluster and in the old LFS history of the scratch repo) or
+  taken from the cluster training logs.
+- **[agent]** Measured by a research agent on the authors' published `.mat`
+  file or quoted by it from a paper's source. Not rechecked by me.
+- **[abstract]** Known from the abstract only. Treat as a pointer, not as a
+  checked result.
+
+## 1. Short version
+
+The 66 % was never a measurement of the paper's task, so there is no
+reproduction gap to explain yet. Five things differ at once, and the
+regularisation sweep could not have moved any of them:
+
+1. The runs trained on six classes, the paper on four.
+2. The repo reports plain accuracy, the paper balanced accuracy and class-mean
+   AUROC.
+3. The normalisation does not normalise: its epsilon is larger than the signal.
+4. The data is raw and tilted; the paper flattens before normalising.
+5. The labels are an argmax over soft multi-label scores, on images the paper
+   threw out.
+
+On top of that the split leaks near-identical copies into validation, so 66 %
+is an upper estimate.
+
+For the actual goal (online, history-aware, surface-independent) the
+literature has a real gap: nobody has followed up line-wise classification
+since 2020, and no tip-state paper tests on a surface it was not trained on.
+The useful ideas are in section 4.
+
+## 2. What the paper reports
+
+All from Gordon 2020 [read] unless marked.
+
+| Model (H:Si(100), 648 holdout images) | Classes | Mean AUROC | Balanced acc. |
+|---|---|---|---|
+| Full-image CNN | 4 | 0.963 | 0.856 |
+| CNN + LSTM, window W = 20, at full scan | 4 | 0.960 | 0.847 |
+| W = 20 with cumulative averaging, no LSTM | 4 | 0.880 | 0.620 |
+| Single scan line, 1D CNN, no averaging | 2 | 0.853 | 0.780 |
+| Full-image CNN | 2 | 0.973 | not given |
+
+Points that matter for comparing against it:
+
+- **The 0.960 / 0.847 target is one prediction per image at the end of the
+  scan**, for the windowed model. The plain full-image CNN is at 0.963 / 0.856.
+  That CNN is the baseline to match first.
+- **Four classes:** individual atoms, asymmetries/dimers (merged), rows,
+  generic defects. Tip changes were a separate hand label and are not one of
+  the four.
+- **Filtered labels.** Images "classified in multiple categories and/or the
+  human classifiers did not perfectly agree upon" were removed: 6167 images
+  became 3386 for train/test and 648 for the holdout.
+- **The holdout is unaugmented and separate.** It was split off per original
+  image before augmentation.
+- **Preprocessing:** "flattening and scaling linescans to have mean of 0 and
+  standard deviation of 1".
+- **Single lines could not carry four classes.** A line through atoms and a
+  line through rows look the same, and the varying scan sizes (3 nm to 80 nm)
+  removed the spatial scale that could tell them apart. The authors fell back
+  to two classes.
+- **Zero-padding partial scans cost up to 12 % AUROC and 22 % balanced
+  accuracy** at full size, and the padded network drifted late in the scan
+  because it had learned to lean on early lines.
+- **One surface only.** The conclusion says a new dataset and network are
+  needed per surface and names unsupervised learning as the way out.
+- The predecessor paper reports that the human labellers agreed on 78 % of the
+  silicon set, which the authors offer as a tentative ceiling for unfiltered
+  labels (Gordon 2019 [agent], from the arXiv source).
+
+## 3. What the repo actually measured
+
+### 3.1 Verified differences
+
+| | Paper | This repo |
+|---|---|---|
+| Classes | 4 | **6** [measured: all 14 cluster logs print "Using 6 classes"] |
+| Metric | balanced accuracy, mean AUROC | plain accuracy only (`src/bin/analyze.rs`) |
+| Test set | 648 unaugmented, filtered, never released [agent] | random 15 % of the augmented file |
+| Labels | single-state images only | argmax over soft scores |
+| Flattening | yes | none |
+| Line scaling | unit variance | epsilon-dominated, see 3.3 |
+| Augmented copies across the split | impossible by construction | 97 % of validation images have a sibling in train [measured] |
+
+`REFERENCE.md`, `PROGRESS.md` and `EXPERIMENTS.md` state "4 classes
+(auto-detected)" with weights `[2.845, 0.569, 1.478, 0.823]`. The logs
+contradict that. Those four weights are what a merge of labels 1+2 and 4+5
+would give, but no run used it; the runs used
+`[1.896, 2.129, 0.462, 0.985, 2.369, 0.714]`.
+
+### 3.2 The dataset
+
+`processed_data.npz` [measured]: 18,932 images of 128 × 128, float32, labels
+0 to 5 with shares 8.79 / 7.83 / 36.08 / 16.91 / 7.04 / 23.36 %.
+
+- **Pre-augmented.** Related copies sit next to each other in file order,
+  mostly in runs of four. This matches the published record, "Augmented
+  Training Data of H:Si(100)", whose description names crops, pans, zooms,
+  rotations and noise [agent].
+- **Rows are scan lines.** Tip-change shears and line glitches run full-width
+  and horizontal in the rendered images. A research agent inferred the opposite
+  (transposed) from a smoothness argument on the `.mat` file; the images
+  overrule it, and the smoothness argument fails because of the tilt in 3.4.
+  Note that the npz stores int64 labels while `py/mat_to_npz.py` writes int32,
+  so the file was not made by the script as it stands. Check orientation by eye
+  before trusting a regenerated file.
+- **No arbitrary rotations.** Every shear is horizontal, so the slow-scan axis
+  is intact, which a line-sequence model needs.
+- **Labels are soft in the source.** The published `y` holds fractional scores
+  per category, apparently means over human labellers. Only 56 % of images are
+  strictly one-hot, 29 % are argmax ties (numpy picks the lowest index), and
+  18 % carry a tip-change score [agent].
+- **Which index is which class is unresolved.** By eye, 3 is rows and 4 and 5
+  are tip change and defects. An older toolbox by the same author orders the
+  categories asymmetries, atoms, dimers, rows, tip change, bad/blurry [agent],
+  which would make the 1+2 merge "atoms + dimers", not the paper's
+  "asymmetries + dimers". Settle this before merging anything.
+
+### 3.3 The normalisation bug
+
+`normalize_per_scanline` in `src/data.rs` computes
+`(x - mean) / (std + 1e-8)`. The data is in raw units of about 1e-9
+[measured]:
+
+| Per-row std, quantile | 1 % | 10 % | 50 % | 90 % | 99 % |
+|---|---|---|---|---|---|
+| Raw | 5.4e-10 | 9.5e-10 | 2.6e-9 | 1.5e-8 | 5.0e-7 |
+| After the "normalisation" | 0.05 | 0.09 | 0.21 | 0.60 | 0.98 |
+
+The median line reaches the model with a standard deviation of 0.21 instead
+of 1, and 15 % of lines arrive below 0.1. The quiet lines are the ones with
+small corrugation, which is where atomic resolution lives. Use an epsilon
+relative to the data (or rescale to nanometres first).
+
+### 3.4 Missing flattening
+
+A straight ramp explains 26 % of a row's variance at the median, and more
+than 56 % for a quarter of rows [measured]. After z-scoring such a line the
+lattice signal is a small ripple on a ramp. Subtract a fitted line (or a
+low-order polynomial) per scan line before scaling.
+
+### 3.5 The sweep
+
+Best validation accuracy per run, from the cluster checkpoints [measured]:
+
+| Weight decay | Dropout | Best valid acc. | Train acc. at that epoch |
+|---|---|---|---|
+| 0.0 | 0.10 | 66.7 | 83.6 |
+| 0.01 | 0.10 | 66.1 | 80.8 |
+| 0.01 | 0.15 | 64.9 | 76.5 |
+| 0.01 | 0.20 | 63.3 | 73.2 |
+| 0.05 | 0.10 | 65.6 | 82.5 |
+| 0.05 | 0.15 | 64.5 | 79.0 |
+| 0.05 | 0.20 | 60.5 | 71.4 |
+| 0.10 | 0.15 | 65.1 | 74.8 |
+
+More regularisation lowered training and validation accuracy together. With
+leaked siblings in validation, part of the "generalisation" being measured is
+memorisation, which regularisation removes. The sweep says the limit is not
+regularisation strength.
+
+### 3.6 The Python scratch repo
+
+`transformer-line-classification` produced the "39 % / AUROC 0.66" baseline.
+It trains on six classes, cuts every sample to a random prefix of 10 to 128
+lines and zero-pads, which is the strategy the paper found worst. It is not
+comparable to the Rust runs or to the paper. It does compute balanced accuracy
+and macro AUROC, which is worth porting.
+
+### 3.7 Order of repair
+
+Each step is one change, so its effect is readable.
+
+1. **Metrics.** Balanced accuracy, class-mean one-vs-rest AUROC and a
+   confusion matrix on validation and test.
+2. **Split by group.** Keep contiguous chunks of file order together so
+   siblings never straddle the split. Expect the number to drop.
+3. **Labels.** Rebuild from the published `.mat`: keep strictly one-hot
+   images without a tip-change score, resolve the row order, merge to the
+   paper's four classes. Roughly 10.6k images survive [agent].
+4. **Preprocessing.** Per-line detrend, then unit variance with a relative
+   epsilon.
+5. **A small 2D CNN on full images.** This is the control that separates data
+   from architecture. The paper's version reaches 0.963 / 0.856 on its clean
+   holdout; on this file the ceiling is unknown because that holdout was not
+   released, so the CNN defines the reference for everything after it.
+6. **Only then the sequence model**, compared against that CNN.
+
+## 4. Toward online, surface-independent classification
+
+### 4.1 Where the field is
+
+- **Line-wise classification has no successor.** None of the papers citing
+  Gordon 2020 classifies from partial scans [agent, citation-graph search].
+  Later work uses full images inside automation stacks: Diao 2023, Zhu 2024,
+  Okuyama 2025 [abstract].
+- **No tip-state paper holds out a surface.** Gordon 2019 retrains per surface
+  [abstract]. The closest is Kolev 2026, which adapts a defect classifier to an
+  unseen surface from as little as one labelled example [abstract].
+- **Hand-built cues compete with trained models.** Barker 2024 matches a
+  trained classifier on two silicon surfaces by template matching against one
+  reference image, and works where supervised training was not possible
+  [abstract].
+- **Frequency and scan-direction inputs beat a plain transformer.** Li 2026
+  feeds a spatial view, a Fourier-amplitude view and a scan-line high-pass
+  view to a CNN with row-wise and column-wise sequence layers, and reports
+  beating CNN, Transformer and Mamba baselines on full images [abstract].
+- **Agents do not replace the criterion.** Cheng 2026 has LLM agents condition
+  tips end to end, scores tip quality after the fact with a Bragg-peak
+  contrast measure, and reports no calibrated confidence [abstract; the report
+  already cites it].
+
+### 4.2 The label space has to change first
+
+Atoms, dimers and rows are appearances of one surface under different tips.
+A model trained on those names cannot be surface-independent, whatever its
+architecture; Gordon 2020 says as much [read]. Surface-independent targets
+would be properties of the tip: sharp, blunt, multiple apex, unstable, plus a
+per-line "tip changed here" event. The Nottingham set can still serve as a
+pretraining and sanity-check set, but the target task needs labels of that
+second kind, from your own logs or from simulation.
+
+### 4.3 Directions, by payoff against effort
+
+1. **Physically motivated inputs per line and per window.** Low effort.
+   Detrended line, its Fourier amplitude (shift-invariant along the fast axis,
+   and it exposes the lattice period), correlation with the previous line,
+   and the forward/backward residual. Expressing lengths in lattice periods or
+   feeding the pixel size as an input removes the scan-size ambiguity that
+   limited Gordon's single-line model. Support: Barker 2024, Li 2026,
+   Narasimha 2024 (image quality as Fourier peak intensity), Cheng 2026
+   [abstract]. Forward/backward agreement as a tip cue in STM has no published
+   validation; the nearest are AFM uses (Kubo 2023, Liu 2026, Pan 2026)
+   [abstract]. The Nottingham file has one channel, so this needs your own
+   data.
+2. **A convolutional front end and a causal model with a loss on every
+   line.** Low to medium effort. One linear projection of a 128-pixel line is
+   not shift-invariant, so a lattice shifted by a pixel is a new pattern to
+   learn; a 1D convolutional stem fixes that. Gordon's working design was a
+   2D CNN over 20 lines followed by an LSTM [read]. Transformers trained from
+   scratch on small data need locality bias or heavy augmentation (Lee 2021,
+   Steiner 2021), and simple models have beaten them on time series (Zeng
+   2022) [abstract]. A causal temporal convolution (Bai 2018) is the cheap
+   comparison; ROCKET (Dempster 2019) is a near-free baseline [abstract].
+   Supervising every line, not only the last, avoids the early-line drift
+   Gordon describes.
+3. **Tip-change detection as its own module.** Low effort, and the literature
+   is empty. Gordon notes that spikes in the single-line network's output mark
+   tip changes but had no labels to quantify it [read]. A change statistic on
+   line-to-line residuals can reset the classifier's history. The nearest
+   published idea is a Kalman filter along the slow axis with per-line
+   diagnostics, built for reconstruction (Reddy 2026) [abstract].
+4. **Synthetic data with a tip model.** Medium effort, largest upside for
+   surface independence. Generate lattices (Choudhary 2021 offers simulated
+   images of 716 materials), convolve with a chosen apex (single, double,
+   blunt), switch apex mid-scan, add scan artefacts. Labels and tip-change
+   positions come free and exact. Precedents: Kolev 2025 trains from 36 real
+   images through a physics-informed pipeline, Zhao 2026 provides explicit
+   artefact functions, Millan-Solsona 2026 and Kocur 2023 train on synthetic
+   AFM data only, Tobin 2017 for the randomisation idea [abstract]. Risk:
+   electronic contrast in STM is not a geometric convolution (Villarrubia 1997
+   is geometric), so the simulated-to-real gap is open.
+5. **Self-supervised pretraining on your own unlabelled scans.** Medium
+   effort. Mask lines or patches and reconstruct them (He 2021, Nie 2022), or
+   predict the backward trace from the forward one, which Pan 2026 uses as its
+   training signal for AFM [abstract]. In-domain pretraining beat generic
+   pretraining in microscopy (Stuckner 2022), and generic vision foundation
+   models did not transfer across microscopy datasets (Fuster-Barceló 2026)
+   [abstract]. No such model exists for SPM.
+6. **Confidence.** Low effort once a model exists. A small ensemble plus
+   temperature scaling (Lakshminarayanan 2016, Guo 2017), judged on held-out
+   surfaces because that is where confidence fails (Ovadia 2019). For "decide
+   as early as is safe", a stopping head (Rußwurm 2019) or a second-stage
+   check (Schäfer 2019); Renault 2024 benchmarks these [abstract]. Nobody has
+   reported calibration for SPM tip classification.
+7. **Evaluation by surface and session.** Low effort, required for the claim.
+   Hold out whole surfaces for model selection and for testing (Gulrajani
+   2020, Koh 2020) [abstract].
+8. **Termination (CO, CuOx).** Highest effort. The apex can be read from a
+   known feature such as an adsorbed CO (Welker 2012, Hofmann 2014), and
+   Auto-CO-AFM is the one ML implementation (Alldritt 2022) [abstract]. That
+   needs a reference feature in view, so it fits a dedicated check better than
+   arbitrary scan lines.
+
+### 4.4 On keeping the transformer
+
+Nothing above rules a transformer out. It rules out this input pipeline and
+this benchmark as evidence either way. With a convolutional stem, causal
+masking and per-line loss it is one candidate next to a temporal convolution,
+and the comparison only means something after the steps in 3.7.
+
+## 5. Not verified
+
+- The class behind each label index.
+- The soft-label statistics and the "about 10.6k one-hot images" figure: from
+  the agent's partial read of the published file.
+- Whether the Rust shuffle with seed 42 leaks exactly 97 %; that number is
+  from a numpy shuffle over the same file and approximate blocks of four.
+- Everything marked [abstract]. Read the paper before building on it.
+- What score a correct 2D CNN reaches on this file. Until step 5 of 3.7 runs,
+  the share of the gap owed to the transformer itself is unknown.
+
+## 6. Sources
+
+All in Zotero collection `6ZX5TQQG`.
+
+SPM tip state and automation: Gordon 2020 (10.1088/2632-2153/ab42ec);
+Gordon 2019 (10.1063/1.5099590); dataset "Augmented Training Data of
+H:Si(100)" (10.25412/iop.9767282.v1); Rashidi 2018 (10.1021/acsnano.8b02208);
+Krull 2020 (10.1038/s42005-020-0317-3); Alldritt 2022
+(10.1016/j.cpc.2021.108258); Barker 2024 (10.1021/acsnano.3c10597); Barker
+2025 (10.3762/bjnano.16.99); Li 2026 (10.1088/1361-6501/aeb965); Diao 2023
+(10.35848/1882-0786/acecd6); Wang 2021 (10.1021/acs.jpca.0c10731); Zhu 2024
+(10.1021/jacs.4c11674); Okuyama 2025 (10.1021/acs.nanolett.5c04982); Cheng
+2026 (arXiv:2609.27302); Diao 2026 (arXiv:2602.20669); Narasimha 2024
+(10.1063/5.0185362); Liu 2025 (10.1021/acsnano.4c18760).
+
+Tip shape, artefacts, trace/retrace: Villarrubia 1997 (10.6028/jres.102.030);
+Matsunaga 2023 (10.1038/s41598-022-27057-2); Welker 2012
+(10.1126/science.1219850); Hofmann 2014 (10.1103/physrevlett.112.066101);
+Kubo 2023 (10.2142/biophysico.bppb-v20.0006); Liu 2026
+(10.1109/3m-nano69510.2026.11760001); Pan 2026 (10.1038/s41467-026-76973-8);
+Reddy 2026 (arXiv:2609.10638).
+
+Data strategies: Kolev 2025 (arXiv:2510.25921); Kolev 2026
+(10.1088/2632-2153/ae520e); Zhao 2026 (arXiv:2609.36639); Millan-Solsona 2026
+(10.1038/s41467-026-70421-3); Kocur 2023 (10.1016/j.ultramic.2022.113666);
+Joucken 2022 (10.1103/physrevmaterials.6.123802); Choudhary 2021
+(10.1038/s41597-021-00824-y); Stuckner 2022 (10.1038/s41524-022-00878-5);
+Shen 2024 (arXiv:2410.12562); Fuster-Barceló 2026 (arXiv:2602.08505); He 2021
+(arXiv:2111.06377); Tobin 2017 (arXiv:1703.06907).
+
+Sequence models and early classification: Nie 2022 (arXiv:2211.14730); Zeng
+2022 (arXiv:2205.13504); Bai 2018 (arXiv:1803.01271); Dempster 2019
+(arXiv:1910.13051); Ismail Fawaz 2019 (arXiv:1909.04939); Lee 2021
+(arXiv:2112.13492); Steiner 2021 (arXiv:2106.10270); Rußwurm 2019
+(arXiv:1901.10681); Schäfer 2019 (arXiv:1908.03405); Renault 2024
+(arXiv:2406.18332); Goswami 2024 (arXiv:2402.03885); Yan 2025
+(10.1109/ijcnn64981.2025.11229307).
+
+Confidence and generalisation: Guo 2017 (arXiv:1706.04599); Lakshminarayanan
+2016 (arXiv:1612.01474); Ovadia 2019 (arXiv:1906.02530); Sensoy 2018
+(arXiv:1806.01768); Angelopoulos 2021 (arXiv:2107.07511); Ghosh 2021
+(10.1038/s41524-021-00569-7); Gulrajani 2020 (arXiv:2007.01434); Koh 2020
+(arXiv:2012.07421).
