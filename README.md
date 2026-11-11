@@ -2,7 +2,7 @@
 
 Rust implementation of a deep learning model for classifying STM (Scanning Tunneling Microscopy) tip states from scan line images.
 
-> **📚 For AI Assistants**: See [`docs/INSTRUCTIONS.md`](docs/INSTRUCTIONS.md) for project context and current status.
+> **For AI Assistants**: See [`docs/INSTRUCTIONS.md`](docs/INSTRUCTIONS.md) for project context and current status.
 
 ## Goal
 
@@ -36,7 +36,7 @@ cargo run --release --bin analyze -- --checkpoints-path checkpoints/[run_id]/
 │   ├── model.rs         # ScanLineEncoder (ViT) architecture
 │   ├── data.rs          # Dataset loading and preprocessing
 │   └── training.rs      # Training configuration
-├── docs/                # 📚 Project documentation
+├── docs/                # Project documentation
 │   ├── README.md        # Documentation overview
 │   ├── PROGRESS.md      # Current status and completed work
 │   ├── ARCHITECTURE.md  # Architecture plans and comparisons
@@ -63,13 +63,13 @@ cargo run --release --bin analyze -- --checkpoints-path checkpoints/[run_id]/
 
 **Phase**: Address Overfitting (Phase 2)
 
-**Phase 1 Results** ✅:
+**Phase 1 Results**:
 - **Validation**: 66.5% accuracy (was 36% baseline) - **+30 points!**
 - **Training**: 83.2% accuracy
 - **Achievement**: Beats Python ViT by 27 points!
 - **Issue**: Overfitting (17-point train/valid gap)
 
-**Phase 2 Goals** 🔄:
+**Phase 2 Goals**:
 - Add weight decay to reduce overfitting
 - Tune dropout (0.15, 0.2)
 - Implement early stopping
