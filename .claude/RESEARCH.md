@@ -115,12 +115,13 @@ would give, but no run used it; the runs used
   images), and the strongest coherent full-width jump lies between rows, not
   columns, in 95 % of images. Rendered samples show the same: shears and line
   glitches are horizontal.
-- **The conversion script may not reproduce this file.** A research agent
-  traced the indexing of `py/mat_to_npz.py` against the published `.mat` and
-  concluded that it yields transposed images [agent]. The npz also stores
-  int64 labels where the script writes int32, so it was made by a different
-  version. Check orientation with the ratio above before trusting a
-  regenerated file.
+- **`py/mat_to_npz.py` does not reproduce this file.** Converting the
+  published `.mat` with `py/build_dataset.py` gives images identical to
+  `processed_data.npz` only after transposing each block, and labels equal to
+  the argmax of the scores in every case [measured]. The old script skips
+  that transpose, so the file on the cluster came from an earlier version of
+  it. Use `py/build_dataset.py`, which measures the fast axis instead of
+  assuming it.
 - **No sign of arbitrary-angle rotation, but not settled.** The published
   record lists rotations among its augmentations [agent]. In this file the
   line-noise axis is the row axis in 95 % of images, and lattice orientations
@@ -137,15 +138,17 @@ would give, but no run used it; the runs used
   carry different labels. That is a floor on label noise that no model can
   get under with these labels.
 - **Labels are soft in the source.** The published `y` holds fractional scores
-  per category, apparently means over human labellers. Only 56 % of images are
-  strictly one-hot, 29 % are argmax ties (numpy picks the lowest index), and
-  18 % carry a tip-change score [agent].
-- **Which index is which class is unresolved.** By eye, 3 is rows and 4 and 5
-  are tip change and defects. An older toolbox by the same author
-  (SPM-Toolbox, in the collection) orders the categories asymmetries, atoms,
-  dimers, rows, tip change, bad/blurry [agent],
-  which would make the 1+2 merge "atoms + dimers", not the paper's
-  "asymmetries + dimers". Settle this before merging anything.
+  per category, apparently means over human labellers. 56.1 % of images are
+  strictly one-hot, 28.6 % are argmax ties (numpy picks the lowest index), 46
+  have no score at all, and 17.6 % carry a tip-change score [measured].
+- **Class order: asymmetries, atoms, dimers, rows, tip change, bad/blurry.**
+  That is the order in an older toolbox by the same author (SPM-Toolbox, in
+  the collection) [agent], and rendered unanimous examples agree with it:
+  index 1 shows paired dots, index 2 one blob per dimer, index 3 stripes,
+  index 5 blurred and broken images. Index 0 against index 1 is the least
+  certain call; the sheet is `data/class_sheet.png`. The paper's merge is
+  therefore 0+2, and the 1+2 merge behind the old "four class" weights would
+  have joined atoms with dimers.
 
 ### 3.3 The normalisation bug
 
