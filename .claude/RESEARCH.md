@@ -221,6 +221,55 @@ Each step is one change, so its effect is readable.
    released, so the CNN defines the reference for everything after it.
 6. **Only then the sequence model**, compared against that CNN.
 
+### 3.8 Control result (2026-11-11)
+
+Steps 1 to 5 are implemented (`src/labels.rs`, `src/split.rs`,
+`src/preprocess.rs`, `src/metrics.rs`, `src/cnn.rs`) and the CNN control has
+run once: slurm job 980709 on an L40S, seed 42, learning rate 1e-3, results in
+`/share/rusty-tip/data/checkpoints/control_cnn/20261111_160852_j980709`.
+
+Data after the label filter: 10,606 of 18,932 images; 7,316 train, 1,632
+validation, 1,658 test. The validation split holds only 60 atom images.
+
+| | Balanced acc. | Mean AUROC |
+|---|---|---|
+| Validation, best epoch (7 of 15) | 0.804 | 0.953 |
+| **Test, scored once** | **0.785** | **0.934** |
+| Gordon 2020 full-image CNN, own holdout | 0.856 | 0.963 |
+
+Test confusion matrix (rows true, columns predicted):
+
+| | atoms | asym./dimers | rows | defects | recall |
+|---|---|---|---|---|---|
+| atoms | 111 | 5 | 1 | 11 | 0.87 |
+| asymmetries/dimers | 62 | 489 | 29 | 50 | 0.78 |
+| rows | 10 | 42 | 190 | 32 | 0.69 |
+| defects | 27 | 66 | 31 | 502 | 0.80 |
+
+Per-class AUROC: atoms 0.973, asymmetries/dimers 0.914, rows 0.911, defects
+0.936.
+
+Reading it:
+
+- The pipeline is sound. The same data that gave 66 % plain accuracy on six
+  classes gives a result within 0.03 AUROC and 0.07 balanced accuracy of the
+  paper's.
+- The two test sets differ, so the remaining gap is not attributable. Theirs
+  is unaugmented and was never released; ours is cut from the augmented file.
+  They may also report a three-model ensemble. One seed was run here, so the
+  spread between seeds is unknown.
+- The model overfits from epoch 7 on: training loss falls to 0.15 while
+  validation loss rises from 0.53 to 0.84. No augmentation is applied at
+  training time. That is the obvious lever if the control should move closer.
+- 0.934 / 0.785 on this test split is now the reference for the sequence
+  model. Run it with `MODEL=transformer` through the same job script.
+
+After the chunked split, 13 % of validation images still have a training
+image correlated above 0.9 (0.1 % above 0.99), down from 62 % (16 %). Those
+pairs sit about 100 file positions apart and share a class in only 80 % of
+cases, on labels that were already filtered to unanimous ones
+(`py/dataset_checks/04_split_leakage.py`).
+
 ## 4. Toward online, surface-independent classification
 
 ### 4.1 Where the field is
