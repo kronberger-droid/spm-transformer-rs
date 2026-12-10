@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Label tip changes</title>
+<style>
+  :root { --bg: #fafaf8; --fg: #1d1d1b; --muted: #6b6b66; --line: #d9d9d4; --mark: #e0312b; --hover: #2b7be0; --accent: #2e7d32; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1b1a; --fg: #ecece8; --muted: #9b9b95; --line: #3a3a37; --mark: #ff5a52; --hover: #5aa2ff; --accent: #6cc070; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { display: flex; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; }
+  #progress { color: var(--muted); font-variant-numeric: tabular-nums; }
+  button, label.btn { font: inherit; padding: 4px 10px; border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 6px; cursor: pointer; }
+  button:hover, label.btn:hover { border-color: var(--muted); }
+  button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  main { display: flex; gap: 20px; padding: 16px; align-items: flex-start; }
+  .views { display: flex; gap: 10px; }
+  figure { margin: 0; }
+  figcaption { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  canvas { display: block; image-rendering: pixelated; cursor: crosshair; border: 1px solid var(--line); }
+  aside { min-width: 280px; max-width: 360px; }
+  aside h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 6px; }
+  aside h2:first-child { margin-top: 0; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-variant-numeric: tabular-nums; }
+  .kv span:nth-child(odd) { color: var(--muted); }
+  .bar { height: 8px; background: var(--fg); opacity: .7; border-radius: 2px; }
+  .scores { display: grid; grid-template-columns: 90px 1fr 36px; gap: 3px 8px; align-items: center; font-size: 12px; }
+  #lines { font-variant-numeric: tabular-nums; }
+  .done { color: var(--accent); }
+  kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
+  .help { color: var(--muted); font-size: 12px; line-height: 1.8; }
+  #empty { padding: 40px 16px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tip changes</h1>
+  <label class="btn">Open export…<input type="file" id="file" accept=".json" hidden></label>
+  <label class="btn">Import labels…<input type="file" id="import" accept=".csv" hidden></label>
+  <button id="download">Download CSV</button>
+  <span id="progress"></span>
+</header>
+
+<div id="empty">Open the JSON written by <code>spm-transformer --export-tip-changes</code>. Labels are kept in this browser between visits; download the CSV to hand them on.</div>
+
+<main id="main" hidden>
+  <div>
+    <div class="views">
+      <figure><figcaption>lines, as the model sees them</figcaption><canvas id="lines-view"></canvas></figure>
+      <figure><figcaption>levelled heights</figcaption><canvas id="raw-view"></canvas></figure>
+      <figure><figcaption>log line scale</figcaption><canvas id="scale-view"></canvas></figure>
+    </div>
+    <p class="help">
+      Line 0 is the first scanned line, at the top. Mark the <b>first line that shows the new tip</b>.<br>
+      <kbd>click</kbd> set the change line · <kbd>shift</kbd>+<kbd>click</kbd> add another · <kbd>alt</kbd>+<kbd>click</kbd> remove the nearest · <kbd>⌫</kbd> clear lines<br>
+      <kbd>1</kbd>–<kbd>4</kbd> state before · <kbd>shift</kbd>+<kbd>1</kbd>–<kbd>4</kbd> state after · <kbd>x</kbd> clear states<br>
+      <kbd>n</kbd> no visible change · <kbd>c</kbd> change runs along columns · <kbd>u</kbd> unsure<br>
+      <kbd>→</kbd>/<kbd>enter</kbd> next · <kbd>←</kbd> previous · <kbd>j</kbd> next unlabelled
+    </p>
+  </div>
+
+  <aside>
+    <h2>Image</h2>
+    <div class="kv" id="info"></div>
+    <h2>Labellers' scores</h2>
+    <div class="scores" id="scores"></div>
+
+    <h2>Change lines</h2>
+    <div id="lines">none</div>
+
+    <h2>State before</h2>
+    <div class="row" id="before"></div>
+    <h2>State after</h2>
+    <div class="row" id="after"></div>
+
+    <h2>Flags</h2>
+    <div class="row" id="flags"></div>
+
+    <h2>Navigate</h2>
+    <div class="row">
+      <button id="prev">← previous</button>
+      <button id="next">next →</button>
+      <button id="jump">next unlabelled</button>
+    </div>
+  </aside>
+</main>
+
+<script>
+"use strict";
+
+// The four classes of the model (src/labels.rs), in index order.
+const CLASSES = ["atoms", "asymmetries/dimers", "rows", "defects/bad"];
+const FLAGS = [["no_change", "n", "no visible change"], ["columns", "c", "along columns"], ["unsure", "u", "unsure"]];
+// Screen pixels per image pixel, set from the window size in layout().
+let ZOOM = 4;
+
+let data = null;      // the export
+let labels = {};      // position -> label
+let index = 0;
+let hoverRow = null;
+let storageKey = null;
+
+const $ = (id) => document.getElementById(id);
+
+function emptyLabel() {
+  return { lines: [], before: null, after: null, no_change: false, columns: false, unsure: false, at: null };
+}
+
+function labelOf(position) {
+  if (!labels[position]) labels[position] = emptyLabel();
+  return labels[position];
+}
+
+function isLabelled(l) {
+  return !!l && (l.lines.length > 0 || l.no_change);
+}
+
+function decode(b64) {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+// --- loading -----------------------------------------------------------
+
+function load(json) {
+  data = json;
+  for (const img of data.images) {
+    img.rawBytes = decode(img.raw);
+    img.lineBytes = decode(img.lines);
+  }
+  // One store per export: the positions identify it.
+  const pos = data.images.map((i) => i.position);
+  storageKey = `tipchange-labels:${data.data_path}:${data.split_seed}:${pos.length}:${pos[0]}:${pos[pos.length - 1]}`;
+  labels = JSON.parse(localStorage.getItem(storageKey) || "{}");
+  index = 0;
+  const first = data.images.findIndex((i) => !isLabelled(labels[i.position]));
+  if (first >= 0) index = first;
+  $("empty").hidden = true;
+  $("main").hidden = false;
+  layout();
+}
+
+// The largest whole zoom at which both views, the scale plot and the side
+// panel fit the window next to each other.
+function layout() {
+  if (!data) return;
+  const width = (window.innerWidth - 340 - 80 - 80) / 2;
+  const height = window.innerHeight - 230;
+  ZOOM = Math.max(2, Math.min(6, Math.floor(Math.min(width, height) / data.side)));
+  for (const id of ["lines-view", "raw-view"]) {
+    const c = $(id);
+    c.width = data.side; c.height = data.side;
+    c.style.width = data.side * ZOOM + "px"; c.style.height = data.side * ZOOM + "px";
+  }
+  const s = $("scale-view");
+  s.width = 80; s.height = data.side * ZOOM;
+  render();
+}
+window.addEventListener("resize", layout);
+
+$("file").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (f) load(JSON.parse(await f.text()));
+});
+
+// `?data=export.json` loads a file next to the page, for serving it.
+const param = new URLSearchParams(location.search).get("data");
+if (param) fetch(param).then((r) => r.json()).then(load).catch((err) => { $("empty").textContent = "Could not load " + param + ": " + err; });
+
+function save() {
+  localStorage.setItem(storageKey, JSON.stringify(labels));
+}
+
+// --- drawing -----------------------------------------------------------
+
+function drawImage(canvas, bytes) {
+  const n = data.side;
+  const ctx = canvas.getContext("2d");
+  const img = ctx.createImageData(n, n);
+  for (let i = 0; i < n * n; i++) {
+    const v = bytes[i];
+    img.data[4 * i] = v; img.data[4 * i + 1] = v; img.data[4 * i + 2] = v; img.data[4 * i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const l = labelOf(data.images[index].position);
+  const style = getComputedStyle(document.body);
+  ctx.globalAlpha = 0.9;
+  for (const row of l.lines) {
+    ctx.fillStyle = style.getPropertyValue("--mark");
+    ctx.fillRect(0, row, n, 1);
+  }
+  if (hoverRow !== null) {
+    ctx.globalAlpha = 0.6;
+    ctx.fillStyle = style.getPropertyValue("--hover");
+    ctx.fillRect(0, hoverRow, n, 1);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawScale(canvas, values) {
+  const ctx = canvas.getContext("2d");
+  const style = getComputedStyle(document.body);
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  const finite = values.filter(Number.isFinite);
+  const lo = Math.min(...finite), hi = Math.max(...finite);
+  const x = (v) => 4 + (w - 8) * (hi > lo ? (v - lo) / (hi - lo) : 0.5);
+  ctx.strokeStyle = style.getPropertyValue("--fg");
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  values.forEach((v, row) => {
+    const y = (row + 0.5) * ZOOM;
+    row === 0 ? ctx.moveTo(x(v), y) : ctx.lineTo(x(v), y);
+  });
+  ctx.stroke();
+  const l = labelOf(data.images[index].position);
+  ctx.fillStyle = style.getPropertyValue("--mark");
+  for (const row of l.lines) ctx.fillRect(0, row * ZOOM, w, ZOOM);
+  if (hoverRow !== null) {
+    ctx.fillStyle = style.getPropertyValue("--hover");
+    ctx.globalAlpha = 0.6;
+    ctx.fillRect(0, hoverRow * ZOOM, w, ZOOM);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function render() {
+  const img = data.images[index];
+  const l = labelOf(img.position);
+  drawImage($("lines-view"), img.lineBytes);
+  drawImage($("raw-view"), img.rawBytes);
+  drawScale($("scale-view"), img.log_scale);
+
+  const done = data.images.filter((i) => isLabelled(labels[i.position])).length;
+  $("progress").textContent = `${index + 1} / ${data.images.length} · ${done} labelled`;
+
+  $("info").innerHTML = "";
+  for (const [k, v] of [["position", img.position], ["split", img.split], ["status", isLabelled(l) ? "labelled" : "open"], ["hover line", hoverRow ?? "–"]]) {
+    const a = document.createElement("span"); a.textContent = k;
+    const b = document.createElement("span"); b.textContent = v;
+    if (k === "status" && isLabelled(l)) b.className = "done";
+    $("info").append(a, b);
+  }
+
+  $("scores").innerHTML = "";
+  data.categories.forEach((name, k) => {
+    const n = document.createElement("span"); n.textContent = name;
+    const track = document.createElement("div");
+    const bar = document.createElement("div"); bar.className = "bar"; bar.style.width = (img.scores[k] * 100) + "%";
+    track.append(bar);
+    const v = document.createElement("span"); v.textContent = img.scores[k].toFixed(2);
+    $("scores").append(n, track, v);
+  });
+
+  $("lines").textContent = l.lines.length ? l.lines.slice().sort((a, b) => a - b).join(", ") + (l.lines.length > 1 ? "  (several changes)" : "") : "none";
+
+  for (const which of ["before", "after"]) {
+    const box = $(which);
+    box.innerHTML = "";
+    CLASSES.forEach((name, k) => {
+      const b = document.createElement("button");
+      b.textContent = `${which === "after" ? "⇧" : ""}${k + 1} ${name}`;
+      if (l[which] === k) b.className = "on";
+      b.onclick = () => { l[which] = l[which] === k ? null : k; touch(); };
+      box.append(b);
+    });
+  }
+
+  $("flags").innerHTML = "";
+  for (const [key, shortcut, name] of FLAGS) {
+    const b = document.createElement("button");
+    b.textContent = `${shortcut} ${name}`;
+    if (l[key]) b.className = "on";
+    b.onclick = () => { l[key] = !l[key]; touch(); };
+    $("flags").append(b);
+  }
+}
+
+function touch() {
+  labelOf(data.images[index].position).at = new Date().toISOString();
+  save();
+  render();
+}
+
+// --- input -------------------------------------------------------------
+
+function rowAt(e, canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const row = Math.floor((e.clientY - rect.top) / rect.height * data.side);
+  return Math.max(0, Math.min(data.side - 1, row));
+}
+
+for (const id of ["lines-view", "raw-view", "scale-view"]) {
+  const c = $(id);
+  c.addEventListener("mousemove", (e) => { if (data) { hoverRow = rowAt(e, c); render(); } });
+  c.addEventListener("mouseleave", () => { if (data) { hoverRow = null; render(); } });
+  c.addEventListener("click", (e) => {
+    if (!data) return;
+    const row = rowAt(e, c);
+    const l = labelOf(data.images[index].position);
+    if (e.altKey) {
+      if (!l.lines.length) return;
+      const nearest = l.lines.reduce((a, b) => Math.abs(b - row) < Math.abs(a - row) ? b : a);
+      l.lines = l.lines.filter((r) => r !== nearest);
+    } else if (e.shiftKey) {
+      if (!l.lines.includes(row)) l.lines.push(row);
+    } else {
+      l.lines = [row];
+    }
+    l.no_change = l.lines.length ? false : l.no_change;
+    touch();
+  });
+}
+
+function go(to) {
+  index = Math.max(0, Math.min(data.images.length - 1, to));
+  render();
+}
+
+function nextUnlabelled() {
+  const n = data.images.length;
+  for (let k = 1; k <= n; k++) {
+    const i = (index + k) % n;
+    if (!isLabelled(labels[data.images[i].position])) return go(i);
+  }
+}
+
+$("prev").onclick = () => data && go(index - 1);
+$("next").onclick = () => data && go(index + 1);
+$("jump").onclick = () => data && nextUnlabelled();
+
+document.addEventListener("keydown", (e) => {
+  if (!data || e.target.tagName === "INPUT") return;
+  const l = labelOf(data.images[index].position);
+  const digit = /^Digit([1-4])$/.exec(e.code);
+  if (digit) {
+    const k = Number(digit[1]) - 1;
+    const which = e.shiftKey ? "after" : "before";
+    l[which] = l[which] === k ? null : k;
+    touch();
+  } else if (e.key === "ArrowRight" || e.key === "Enter") go(index + 1);
+  else if (e.key === "ArrowLeft") go(index - 1);
+  else if (e.key === "j") nextUnlabelled();
+  else if (e.key === "Backspace") { l.lines = []; touch(); }
+  else if (e.key === "x") { l.before = null; l.after = null; touch(); }
+  else {
+    const flag = FLAGS.find(([, shortcut]) => shortcut === e.key);
+    if (!flag) return;
+    l[flag[0]] = !l[flag[0]];
+    if (flag[0] === "no_change" && l.no_change) l.lines = [];
+    touch();
+  }
+  e.preventDefault();
+});
+
+// --- CSV ---------------------------------------------------------------
+
+const HEADER = ["position", "split", "lines", "before", "after", "no_change", "columns", "unsure", "tip_change_score", "labelled_at"];
+
+$("download").onclick = () => {
+  if (!data) return;
+  const rows = [HEADER.join(",")];
+  for (const img of data.images) {
+    const l = labels[img.position];
+    if (!l || (!isLabelled(l) && l.before === null && l.after === null && !l.columns && !l.unsure)) continue;
+    rows.push([
+      img.position, img.split, l.lines.slice().sort((a, b) => a - b).join(";"),
+      l.before ?? "", l.after ?? "", l.no_change, l.columns, l.unsure,
+      img.scores[4], l.at ?? "",
+    ].join(","));
+  }
+  const blob = new Blob([rows.join("\n") + "\n"], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "tip_change_labels.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+$("import").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (!f || !data) return;
+  const [head, ...rows] = (await f.text()).trim().split("\n");
+  const cols = head.split(",");
+  const at = (name) => cols.indexOf(name);
+  for (const row of rows) {
+    const v = row.split(",");
+    labels[v[at("position")]] = {
+      lines: v[at("lines")] ? v[at("lines")].split(";").map(Number) : [],
+      before: v[at("before")] === "" ? null : Number(v[at("before")]),
+      after: v[at("after")] === "" ? null : Number(v[at("after")]),
+      no_change: v[at("no_change")] === "true",
+      columns: v[at("columns")] === "true",
+      unsure: v[at("unsure")] === "true",
+      at: v[at("labelled_at")] || null,
+    };
+  }
+  save();
+  render();
+});
+</script>
+</body>
+</html>

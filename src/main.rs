@@ -7,6 +7,7 @@ mod preprocess;
 mod sequential;
 mod splice;
 mod split;
+mod tipchange;
 
 use std::{
     fs::File,
@@ -180,6 +181,14 @@ struct Args {
     #[arg(long, value_enum, default_value_t = SpliceSplit::Test)]
     #[serde(default, skip_serializing)]
     splice_split: SpliceSplit,
+
+    /// Do not train. Write the tip-change images of the validation and test
+    /// chunks to this JSON file, one per scene, for
+    /// `tools/label-tip-changes.html`. Uses `--data-path` and the split
+    /// options.
+    #[arg(long)]
+    #[serde(default, skip_serializing)]
+    export_tip_changes: Option<PathBuf>,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -680,6 +689,18 @@ fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(run_dir) = &args.splice_eval {
         return splice_eval(run_dir, &args.data_path, args.splice_split);
+    }
+    if let Some(out) = &args.export_tip_changes {
+        return tipchange::export(
+            &tipchange::ExportConfig {
+                data_path: &args.data_path,
+                chunk: args.split_chunk,
+                train_ratio: args.train_ratio,
+                val_ratio: args.val_ratio,
+                seed: args.split_seed,
+            },
+            out,
+        );
     }
 
     let dir = create_checkpoint_dir(&args.checkpoint_base_dir).context("creating the checkpoint directory")?;
