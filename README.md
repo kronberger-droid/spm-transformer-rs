@@ -77,9 +77,6 @@ apptainer image and take the checkout from `CODE_DIR`.
 | `tipchange_eval.nu` | score every run of the given jobs on the hand labels |
 | `summarize.nu`, `summarize_splice.nu`, `summarize_tipchange.nu` | tables over seeds, run locally with `nu` |
 
-`train.nu`, `sweep.nu` and `src/bin/analyze.rs` belong to the pipeline before
-the rebuild and do not run against the current one.
-
 ## Layout
 
 ```
@@ -99,6 +96,8 @@ py/                dataset build and the checks behind RESEARCH.md
 tools/             tip-change labelling page
 slurm/             cluster jobs
 docs/              notes, see docs/README.md
+figures/           overview figure (Typst)
+AGENTS.md          rules for coding assistants (CLAUDE.md imports it)
 ```
 
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) draws the pipeline and the

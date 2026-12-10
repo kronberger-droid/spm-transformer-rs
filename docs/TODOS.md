@@ -20,16 +20,6 @@ item is in [RESEARCH.md](RESEARCH.md).
       difference between p = 0.5 and 0.75 is of the size three seeds can
       mislead about.
 
-## Cleanup
-
-- [ ] `slurm/train.nu` and `slurm/sweep.nu` still point at
-      `processed_data.npz` and the settings of the first pipeline. Remove
-      them or rewrite them on the pattern of `control.nu`.
-- [ ] `src/bin/analyze.rs` reads the `train/epoch-N` directories of Burn's
-      `Learner`, which the training loop no longer writes. The
-      `summarize*.nu` scripts cover what it did; remove it or port it to
-      `metrics.csv` and `results.json`.
-
 ## Directions after that
 
 From RESEARCH 4.3, most of them needing data other than this file:

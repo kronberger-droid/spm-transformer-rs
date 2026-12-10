@@ -144,4 +144,3 @@ above those of this one or are shifted. That is what separates atoms from rows.
 | `splice` | synthetic tip changes and their report |
 | `tipchange` | export of real tip changes for hand labelling |
 | `realchange` | scoring on the hand-labelled real tip changes |
-| `bin/analyze` | summary over checkpoint directories |

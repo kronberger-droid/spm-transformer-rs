@@ -1,8 +1,9 @@
 # Instructions for coding assistants
 
-Read [RESEARCH.md](RESEARCH.md) first, then [ARCHITECTURE.md](ARCHITECTURE.md)
-for the code and [TODOS.md](TODOS.md) for what is open. [README.md](README.md)
-lists the rest.
+Read [docs/RESEARCH.md](docs/RESEARCH.md) first, then
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the code and
+[docs/TODOS.md](docs/TODOS.md) for what is open.
+[docs/README.md](docs/README.md) lists the rest.
 
 ## The project in brief
 
@@ -25,9 +26,8 @@ on hand-labelled real tip changes (`--tip-change-eval`).
 - The dataset `hsi100.npz` lives on the cluster under `/share/rusty-tip/data`,
   not in the repo. Locally, check what compiles and what the tests cover;
   training runs go through `slurm/`.
-- `slurm/train.nu`, `slurm/sweep.nu` and `src/bin/analyze.rs` are from the
-  first pipeline and do not work with the current one. Use `control.nu`,
-  `compare.nu`, `splice_train.nu` and the `summarize*.nu` scripts as models.
+- New cluster jobs follow `slurm/control.nu`, `compare.nu` and
+  `splice_train.nu`; tables over runs follow the `summarize*.nu` scripts.
 - On CUDA, Burn 0.19's fusion panicked at random on `select` and `cat` inside
   the training step; the splice is done on the host for that reason (see
   `Augment::apply` in `src/main.rs`).

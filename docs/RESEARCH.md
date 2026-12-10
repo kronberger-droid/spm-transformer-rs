@@ -95,7 +95,7 @@ Points that matter for comparing against it:
 | Line scaling | unit variance | epsilon-dominated, see 3.3 |
 | Augmented copies across the split | impossible by construction | 62 % of validation images have a near-duplicate in train [measured, 3.2] |
 
-`REFERENCE.md`, `PROGRESS.md` and `EXPERIMENTS.md` state "4 classes
+`REFERENCE.md`, `PROGRESS.md` and `EXPERIMENTS.md` stated "4 classes
 (auto-detected)" with weights `[2.845, 0.569, 1.478, 0.823]`. The logs
 contradict that. Those four weights are what a merge of labels 1+2 and 4+5
 would give, but no run used it; the runs used
@@ -584,9 +584,9 @@ and the comparison only means something after the steps in 3.7.
 - Everything marked [abstract]. Read the paper before building on it. Barker
   2024 carries the top-ranked direction and has a PDF in the collection, so
   it is the first to read.
-- `README.md`, `REFERENCE.md`, `PROGRESS.md` and `EXPERIMENTS.md` still say
-  four classes and carry estimated scores with no source. They were left
-  unchanged.
+- `README.md`, `REFERENCE.md`, `PROGRESS.md` and `EXPERIMENTS.md` said four
+  classes and carried estimated scores with no source. On 2026-12-10 the
+  first and third were rewritten from this file and the other two removed.
 - What score a correct 2D CNN reaches on this file. Until step 5 of 3.7 runs,
   the share of the gap owed to the transformer itself is unknown.
 
