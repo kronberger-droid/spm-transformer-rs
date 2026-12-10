@@ -402,6 +402,59 @@ one, so the height jump of a real tip change is absent on both sides. The
 3,328 images of the file with a tip-change label are real examples and have
 not been used.
 
+### 3.12 Training on splices (2026-12-10)
+
+`--splice-prob p` splices a training batch with probability p: below a cut
+anywhere in lines 16 to 112, every scan continues with the next scan of the
+shuffled batch, and the per-line labels switch at the cut. Partners of the
+same class stay in, so a change of scene alone is not rewarded. Everything
+else is the causal model of 3.10. Four values of p, three seeds each, slurm
+jobs 1253040 and 1253115 (`slurm/splice_train.nu`; the second reran four
+tasks that died on a Burn fusion bug, fixed by splicing on the host). All
+numbers are on the validation split, means over seeds, from
+`nu slurm/summarize_splice.nu --valid`.
+
+| p | 0 | 0.25 | 0.5 | 0.75 |
+|---|---|---|---|---|
+| Whole scans, mean AUROC | 0.94 | 0.94 | 0.93 | 0.92 |
+| Whole scans, balanced accuracy | 0.75 | 0.77 | 0.76 | 0.74 |
+| Class change, new class 1 line after the cut | 0.16 | 0.28 | 0.35 | 0.42 |
+| Class change, new class 8 lines after | 0.20 | 0.41 | 0.51 | 0.57 |
+| Class change, new class 32 lines after | 0.26 | 0.50 | 0.60 | 0.66 |
+| Same lines with nothing in front, 32 lines | 0.72 | 0.71 | 0.73 | 0.72 |
+| Right before the cut, not switched within 32 | 0.72 | 0.46 | 0.33 | 0.28 |
+| Median delay, lines (per seed) | 6, 4, 3 | 3, 3, 2 | 2, 3, 2 | 3, 2, 2 |
+| Prediction moved within 8 lines, class change | 0.27 | 0.46 | 0.56 | 0.63 |
+| Prediction moved within 8 lines, same class | 0.20 | 0.25 | 0.30 | 0.34 |
+| Same class, accuracy 32 lines after | 0.71 | 0.76 | 0.76 | 0.77 |
+
+Reading it:
+
+- The failure of 3.11 was the training data. With p = 0.75 the model gets
+  0.66 of the new class right 32 lines after the cut, against 0.72 for the
+  same lines on their own and 0.26 without splices. Where it switches, it
+  takes two to three lines.
+- It reacts to the class, not only to the new scene. A class change moves
+  the prediction within 8 lines about twice as often as a same-class splice
+  (0.63 against 0.34); without splices the two were hard to tell apart (0.27
+  against 0.20). The extra moves on same-class splices are mostly
+  corrections: accuracy there rises from 0.71 to 0.77.
+- The cost on whole scans is small and grows with p: 0.01 AUROC at 0.5,
+  0.02 at 0.75. Balanced accuracy does not move beyond what three seeds
+  resolve.
+- The gain has not saturated at 0.75 (0.60 to 0.66 at 32 lines from 0.5).
+  p = 1 was not run.
+
+On this data the causal transformer is the architecture to carry forward:
+on whole scans it is level with the CNN of 3.10, and with splice training
+it follows a change inside a scan, which the CNN cannot by construction. Default from now on: p = 0.75
+when following a change matters, 0.5 when whole-scan accuracy does.
+
+Caveats: the caveats of 3.11 hold; splices are not real tip changes. The
+3,328 real tip-change images are the next test. Spread over seeds is not in
+the summary; the differences between 0.5 and 0.75 are of the size that
+three seeds can mislead about.
+
 ## 4. Toward online, surface-independent classification
 
 ### 4.1 Where the field is
