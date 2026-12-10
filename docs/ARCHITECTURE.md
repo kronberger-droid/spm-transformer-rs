@@ -1,153 +1,140 @@
-# Architecture Plans
+# Architecture
 
-## Current Architecture: Vision Transformer (ViT)
+The state of branch `worktree-splice-training` at `ac8eda8`. One binary,
+`spm-transformer`, runs in four modes chosen by its arguments: training (the
+default), splice evaluation, tip-change evaluation and the tip-change export.
+The Nushell scripts in `slurm/` start these modes on the cluster.
 
-**Implementation**: `src/model.rs::ScanLineEncoder`
+## Pipeline
 
-```
-Input: [batch, 128 lines, 128 pixels]
-  ↓
-Line Embedding: Linear(128 pixels → 256 dims)
-  ↓
-CLS Token Prepend: [batch, 129, 256]
-  ↓
-Positional Embedding: Learned embeddings [0..129]
-  ↓
-Transformer Encoder: 6 layers
-  - Multi-head attention (8 heads, global)
-  - Feed-forward (256 → 1024 → 256)
-  - Pre-normalization, dropout 0.1
-  ↓
-CLS Token Extraction: [batch, 256]
-  ↓
-Classification Head: Linear(256 → 4 classes)
-  ↓
-Output: [batch, 4]
-```
+```mermaid
+flowchart TD
+    NPZ[("hsi100.npz<br/>raw heights + soft scores")]
 
-**Key Characteristics**:
-- Global attention: Each line can attend to all other lines
-- Position-aware but not causal
-- No sequential/temporal modeling
-- Processes entire scan simultaneously
+    subgraph LOAD["data::load"]
+        LBL["labels::class_of<br/>6 categories to 4 classes,<br/>single-state images only"]
+        SPL["split::assign_chunks<br/>runs of neighbours stay together"]
+        PRE["preprocess::flatten_lines<br/>LSQ line removal, unit variance<br/>+ log amplitude per line"]
+        LBL --> SPL --> PRE
+    end
+    NPZ --> LBL
+    PRE --> SPLITS["Splits: train / valid / test<br/>+ class weights"]
 
----
+    ARGS{{"main: Args (clap + env)"}}
+    ARGS -->|default| TRAIN
+    ARGS -->|"--splice-eval run_dir"| SEVAL
+    ARGS -->|"--tip-change-eval + --tip-labels"| TEVAL
+    ARGS -->|"--export-tip-changes"| EXPORT
 
-## Proposed Architecture: Sequential Encoder-Only Transformer
+    subgraph TRAIN["train()"]
+        DL["STMDataset / STMBatcher<br/>Scans: lines [B,L,128], amplitudes [B,L]"]
+        AUG["Augment::apply<br/>splice (p = --splice-prob, cut 16..112, on host)<br/>random start line, flip fast axis, noise<br/>gives per-line targets [B,L]"]
+        MODEL{{"ModelKind"}}
+        CNN["ImageCnn<br/>Gordon 2020 control"]
+        ENC["ScanLineEncoder<br/>CLS token, bidirectional"]
+        SEQ["CausalLineEncoder<br/>see model diagram"]
+        LOSS["weighted CrossEntropy<br/>forward_lines: loss on every line<br/>forward: loss on last line"]
+        OPT["AdamW + linear warmup<br/>early stop on valid AUROC"]
+        DL --> AUG --> MODEL
+        MODEL --> CNN & ENC & SEQ
+        CNN & ENC & SEQ --> LOSS --> OPT
+    end
+    SPLITS --> DL
+    OPT --> CKPT[("checkpoint dir<br/>config.json, model, metrics.csv,<br/>predictions")]
 
-**Status**: Planned (Option C from original analysis)
+    MET["metrics<br/>balanced acc, mean AUROC,<br/>confusion, by lines seen"]
+    OPT -.-> MET
 
-### Design Philosophy
+    subgraph SEVAL["splice_eval (sequential only)"]
+        PAIRS["splice::pairs + assemble<br/>top of A on bottom of B<br/>cuts 32..96, same-class control"]
+        SREP["splice::report<br/>new class after 1..32 lines,<br/>hold before cut"]
+        PAIRS --> PL1["predict_lines"] --> SREP
+    end
 
-Treat STM scanning as a **sequential process** where each scan line is a token, with **causal masking** to enable progressive prediction (mimicking real-time scanning).
+    subgraph EXPORT["tipchange::export"]
+        EXP["valid/test images with tip-change score,<br/>one per scene, as JSON"]
+    end
+    EXPORT --> HTML["tools/label-tip-changes.html<br/>hand labels: change lines,<br/>state per segment"]
+    HTML --> CSV[("tip_change_labels.csv")]
 
-### Architecture Components
+    subgraph TEVAL["tip_change_eval (sequential only)"]
+        RP["realchange::parse + select<br/>events with 16 clean lines before, 32 after"]
+        LP["data::load_positions"]
+        RREP["realchange::report (same as splice)<br/>+ movement within 8 lines vs baseline"]
+        RP --> LP --> PL2["predict_lines"] --> RREP
+    end
+    CSV --> RP
+    CKPT --> SEVAL
+    CKPT --> TEVAL
+    NPZ --> SEVAL & TEVAL & EXPORT
 
-#### 1. Tokenization Layer (1D CNN per scan line)
-
-```
-Input: Single scan line [1 × 128 pixels]
-  ↓
-Conv1D(kernel=7, stride=2, filters=32)
-  ↓
-Conv1D(kernel=3, stride=1, filters=64)
-  ↓
-Conv1D(kernel=3, stride=1, filters=128)
-  ↓
-GlobalAvgPool
-  ↓
-Dense(256)
-  ↓
-Output: Token embedding [256-d]
-```
-
-**Rationale**: CNN captures local spatial features within each line (atoms, dimers, defects), similar to LRCN's CNN component but applied per-line.
-
-#### 2. Positional Encoding
-
-```python
-PE_{pos,2i} = sin(pos/10000^{2i/d_model})
-PE_{pos,2i+1} = cos(pos/10000^{2i/d_model})
-```
-
-**Rationale**: Line position is critical - early lines vs late lines contain different information about tip stability. Sinusoidal encoding provides smooth positional information.
-
-#### 3. Transformer Encoder Stack (6 layers)
-
-```
-for layer in 1..6:
-    MultiHeadSelfAttention(
-        heads=8,
-        d_k=32,
-        causal_mask=true  // ← KEY: only attend to current and previous lines
-    )
-    → Add & LayerNorm
-    → FeedForward(d_model=256, d_ff=1024, activation=GELU)
-    → Add & LayerNorm
-    → Dropout(0.1)
+    SLURM["slurm/*.nu<br/>splice_train, tipchange_eval,<br/>export_tip_changes, summarize_*"]
+    SLURM -.drives.-> ARGS
 ```
 
-**Rationale**:
-- **Causal masking**: Position i can only attend to positions ≤ i
-- **Self-attention**: Captures both local and long-range dependencies
-- **6 layers**: Proven sufficient for task complexity
+All three models implement `model::Classifier`. `forward` gives logits after
+the whole scan; `forward_lines` gives logits after every line and returns
+`None` for models that need the whole scan. That `Option` decides both the
+training loss (every line or the last line only) and which runs the two
+evaluation modes accept: only `CausalLineEncoder` returns `Some`.
 
-#### 4. Classification Head
+Splicing lives in `Augment` because it is where an image label `[B]` becomes
+a label per line `[B, L]`, switching class at the cut. It runs on the host:
+the same splice with `select` and `cat` on the device panicked at random
+under Burn 0.19's fusion on CUDA.
 
+## Causal model
+
+`src/sequential.rs`, defaults from `sequential_config` in `src/main.rs`.
+
+```mermaid
+flowchart LR
+    IN["Scans.lines<br/>[B, L, 128]"] --> R1["reshape<br/>[B*L, 1, 128]"]
+    subgraph TOK["tokenize: each line on its own"]
+        R1 --> C1["Conv1d 1 to 32, k7 s2<br/>ReLU, 64 px"]
+        C1 --> C2["Conv1d 32 to 64, k3 s2<br/>ReLU, 32 px"]
+        C2 --> C3["Conv1d 64 to 128, k3 s2<br/>ReLU, 16 px"]
+        C3 --> P["AdaptiveAvgPool1d to 8 positions"]
+        P --> PR["Linear 128*8 to d_model<br/>[B, L, d]"]
+    end
+    AMP["Scans.amplitudes<br/>[B, L]"] -->|"--amplitude"| AL["Linear 1 to d"]
+    PR --> ADD(("+"))
+    AL --> ADD
+    ADD --> PE["sinusoidal position<br/>= lines seen so far"]
+    PE --> DO["Dropout"]
+    DO --> TF["TransformerEncoder, pre-norm<br/>d=128, 4 heads, 3 layers<br/>causal mask"]
+    TF --> LN["LayerNorm"] --> H["Linear d to 4 classes"]
+    H --> FL["forward_lines<br/>[B, L, 4]"]
+    FL -->|"last line"| FW["forward<br/>[B, 4]"]
 ```
-// Per-sequence classification (using final token)
-FinalToken → LayerNorm → Dense(num_classes=4) → Softmax
 
-// OR per-token classification (for progressive prediction)
-EachToken → LayerNorm → Dense(num_classes=4) → Softmax
-```
+The tokenizer keeps 8 positions along a line instead of pooling to one vector,
+so attention between lines can see whether the features of the next line sit
+above those of this one or are shifted. That is what separates atoms from rows.
 
----
+## The other two models
 
-## Architecture Comparison
+- `ImageCnn` (`src/cnn.rs`): the full-image CNN of Gordon 2020 and the
+  control for every other model. 7x7 stride-2 convolution, three pairs of
+  3x3 convolutions (32, 64, 128) each followed by a 2x2 max pool, dropout 0.5,
+  dense 6272 to 4.
+- `ScanLineEncoder` (`src/model.rs`): one linear token per line, a CLS token,
+  learned positions and a bidirectional pre-norm encoder (256/8/6). It needs
+  the whole scan, so it has no `forward_lines`.
 
-| Aspect | Current ViT | LRCN (Gordon 2020) | Sequential Transformer (Proposed) |
-|--------|-------------|-------------------|----------------------------------|
-| **Tokenization** | Direct linear | CNN features | 1D CNN per line |
-| **Temporal modeling** | None (global attention) | LSTM (sequential) | Causal self-attention |
-| **Context window** | All 128 lines | W=20 lines | Progressive (1 to 128) |
-| **Training speed** | Fast (parallel) | Slow (sequential) | Fast (parallel) |
-| **Gradient flow** | Good | Vanishing gradient risk | Excellent |
-| **Interpretability** | Attention weights | Opaque hidden states | Attention weights (causal) |
-| **Real-time prediction** | No (needs full scan) | After W=20 lines | After any line |
-| **Expected AUROC** | 0.66 (achieved) | 0.960 (proven) | 0.965-0.980 (estimated) |
+## Module map
 
----
-
-## Implementation Strategy (3 Phases)
-
-### Phase 1: Baseline Replication (Target: Match LRCN)
-**Goal**: Achieve ≥0.96 AUROC
-
-**Tasks**:
-- [ ] Implement 1D CNN tokenizer per scanline
-- [ ] Add causal attention mask to transformer
-- [ ] Change positional embeddings from learned to sinusoidal
-- [ ] Test with window size W=20 for fair comparison
-
-**Expected Results**: Match or slightly exceed LRCN performance
-
-### Phase 2: Progressive Improvement (Target: Exceed LRCN)
-**Goal**: Match full-scan performance with fewer lines
-
-**Tasks**:
-- [ ] Experiment with variable window sizes
-- [ ] Tune CNN tokenizer depth
-- [ ] Add per-token classification for progressive prediction
-
-**Expected Results**: Reliable classification after 10-15 lines vs LRCN's 20
-
-### Phase 3: Optimization & Deployment (Target: Real-time)
-**Goal**: Real-time inference (<100ms per line)
-
-**Tasks**:
-- [ ] Implement KV-cache for efficient incremental prediction
-- [ ] Apply quantization (FP16 or INT8)
-- [ ] Analyze and visualize attention patterns
-
-**Expected Results**: <100ms inference latency
+| Module | Role |
+| --- | --- |
+| `data` | load the npz, label filter, split, per-line preprocessing, dataset and batcher |
+| `labels` | soft scores to the four classes, class weights |
+| `split` | chunked train/valid/test assignment |
+| `preprocess` | line flattening, unit variance, log amplitudes |
+| `model` | `Scans`, `Classifier`, `ScanLineEncoder` |
+| `cnn` | `ImageCnn` |
+| `sequential` | `CausalLineEncoder` |
+| `metrics` | confusion, balanced accuracy, AUROC over a whole split |
+| `splice` | synthetic tip changes and their report |
+| `tipchange` | export of real tip changes for hand labelling |
+| `realchange` | scoring on the hand-labelled real tip changes |
+| `bin/analyze` | summary over checkpoint directories |

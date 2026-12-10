@@ -39,7 +39,7 @@ cargo run --release --bin analyze -- --checkpoints-path checkpoints/[run_id]/
 ├── docs/                # Project documentation
 │   ├── README.md        # Documentation overview
 │   ├── PROGRESS.md      # Current status and completed work
-│   ├── ARCHITECTURE.md  # Architecture plans and comparisons
+│   ├── ARCHITECTURE.md  # Pipeline and model diagrams
 │   ├── EXPERIMENTS.md   # Training experiment logs
 │   ├── TODOS.md         # Active tasks and blockers
 │   └── REFERENCE.md     # Target paper and benchmarks
@@ -54,7 +54,7 @@ cargo run --release --bin analyze -- --checkpoints-path checkpoints/[run_id]/
 
 - **[docs/README.md](docs/README.md)** - Start here for project overview
 - **[docs/PROGRESS.md](docs/PROGRESS.md)** - Current status and completed fixes
-- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** - Architecture designs and plans
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** - Pipeline and model diagrams
 - **[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)** - Experiment logs and results
 - **[docs/TODOS.md](docs/TODOS.md)** - Active tasks and next steps
 - **[docs/REFERENCE.md](docs/REFERENCE.md)** - Target paper details

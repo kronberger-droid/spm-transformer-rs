@@ -5,7 +5,7 @@ This folder contains project documentation, progress tracking, and planning docu
 ## Files
 
 - **`PROGRESS.md`** - Current status, completed work, and what's next
-- **`ARCHITECTURE.md`** - Detailed architectural plans and comparisons
+- **`ARCHITECTURE.md`** - Pipeline and model diagrams (Mermaid)
 - **`EXPERIMENTS.md`** - Training experiments and results
 - **`TODOS.md`** - Active task list and blockers
 - **`REFERENCE.md`** - Target paper details and benchmark metrics
