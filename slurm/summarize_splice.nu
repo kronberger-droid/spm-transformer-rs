@@ -2,7 +2,10 @@
 
 # Summarise splice evaluations: one row per variant, mean over seeds.
 #
-#   nu slurm/summarize_splice.nu [--valid] <dir>
+#   nu slurm/summarize_splice.nu [--valid] <dir>...
+#
+# Several directories are read as one, e.g. a job and the rerun of its
+# failed tasks.
 #
 # Expects <dir>/<variant>_seed<n>/<run>/splice.json, written by
 # `spm-transformer --splice-eval <run>`; with `--valid`, the
@@ -13,11 +16,11 @@ def mean [values: list<float>] {
 }
 
 def main [
-  dir: path
+  ...dirs: path
   --valid # read splice_valid.json and print the full-scan validation scores too
 ] {
   let name = if $valid { "splice_valid.json" } else { "splice.json" }
-  let runs = (glob $"($dir)/*/*/($name)" | each {|file|
+  let runs = ($dirs | each {|dir| glob $"($dir)/*/*/($name)" } | flatten | each {|file|
     {
       variant: ($file | path dirname | path dirname | path basename | str replace --regex '_seed\d+$' '')
       splice: (open $file)
@@ -25,7 +28,7 @@ def main [
     }
   })
   if ($runs | is-empty) {
-    print $"no ($name) under ($dir)"
+    print $"no ($name) under ($dirs | str join ', ')"
     return
   }
   let groups = ($runs | group-by variant --to-table | sort-by variant)
