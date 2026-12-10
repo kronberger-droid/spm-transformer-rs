@@ -232,19 +232,35 @@ impl Augment {
         // the batch, which the loader has shuffled. Partners of the same
         // class are kept: they change the scene but not the label, and
         // without them the model could learn to switch on any new scene.
+        //
+        // The splice is done on the host. Done with `select` and `cat` on the
+        // device, it panicked at random under Burn 0.19's fusion on CUDA
+        // ("Should have handle for tensor"); a batch is about 2 MB, so the
+        // round trip costs nothing that matters.
         if self.splice_prob > 0.0 && batch > 1 && rng.random_bool(self.splice_prob) {
             let cut = rng.random_range(SPLICE_CUT_RANGE.clone()).min(num_lines - 1);
             let device = lines.device();
-            let partner = Tensor::<B, 1, Int>::from_data(
-                TensorData::new((0..batch).map(|i| ((i + 1) % batch) as i64).collect(), [batch]),
-                &device,
+            let source = |i: usize, line: usize| if line < cut { i } else { (i + 1) % batch };
+
+            let old_lines = to_vec(lines);
+            let old_amplitudes = to_vec(amplitudes);
+            let old_targets: Vec<i32> = targets.into_data().convert::<i32>().to_vec().unwrap();
+            let (mut new_lines, mut new_amplitudes, mut new_targets) = (
+                Vec::with_capacity(old_lines.len()),
+                Vec::with_capacity(old_amplitudes.len()),
+                Vec::with_capacity(old_targets.len()),
             );
-            let bottom = |t: Tensor<B, 3>| t.select(0, partner.clone()).slice([0..batch, cut..num_lines, 0..pixels]);
-            lines = Tensor::cat(vec![lines.clone().slice([0..batch, 0..cut, 0..pixels]), bottom(lines)], 1);
-            let below = |t: Tensor<B, 2>| t.select(0, partner.clone()).slice([0..batch, cut..num_lines]);
-            amplitudes = Tensor::cat(vec![amplitudes.clone().slice([0..batch, 0..cut]), below(amplitudes)], 1);
-            let below_int = |t: Tensor<B, 2, Int>| t.select(0, partner.clone()).slice([0..batch, cut..num_lines]);
-            targets = Tensor::cat(vec![targets.clone().slice([0..batch, 0..cut]), below_int(targets)], 1);
+            for i in 0..batch {
+                for line in 0..num_lines {
+                    let at = source(i, line) * num_lines + line;
+                    new_lines.extend_from_slice(&old_lines[at * pixels..(at + 1) * pixels]);
+                    new_amplitudes.push(old_amplitudes[at]);
+                    new_targets.push(old_targets[at]);
+                }
+            }
+            lines = Tensor::from_data(TensorData::new(new_lines, [batch, num_lines, pixels]), &device);
+            amplitudes = Tensor::from_data(TensorData::new(new_amplitudes, [batch, num_lines]), &device);
+            targets = Tensor::from_data(TensorData::new(new_targets, [batch, num_lines]), &device);
         }
 
         // Half of the batches keep the whole scan. A later start shortens the
