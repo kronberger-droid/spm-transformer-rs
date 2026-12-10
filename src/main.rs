@@ -26,7 +26,7 @@ use burn::{
     record::CompactRecorder,
     tensor::{
         backend::{AutodiffBackend, Backend},
-        Distribution,
+        Distribution, Int, Tensor, TensorData,
     },
 };
 use chrono::Local;
@@ -124,6 +124,13 @@ struct Args {
     #[arg(long, env = "MAX_START_LINE", default_value_t = 32)]
     max_start_line: usize,
 
+    /// Sequential model only: probability that a training batch is spliced.
+    /// Below a random cut every scan continues with the next scan of the
+    /// batch, and the per-line labels switch to that scan's class at the cut.
+    #[arg(long, env = "SPLICE_PROB", default_value_t = 0.0)]
+    #[serde(default)]
+    splice_prob: f64,
+
     /// Sequential model only: feed each line's log height scale.
     #[arg(long, env = "AMPLITUDE", default_value_t = false, action = clap::ArgAction::Set)]
     amplitude: bool,
@@ -167,6 +174,20 @@ struct Args {
     #[arg(long)]
     #[serde(default, skip_serializing)]
     splice_eval: Option<PathBuf>,
+
+    /// The split `--splice-eval` scores on. Variants are chosen on `valid`;
+    /// `test` reproduces the numbers of `docs/RESEARCH.md` 3.11.
+    #[arg(long, value_enum, default_value_t = SpliceSplit::Test)]
+    #[serde(default, skip_serializing)]
+    splice_split: SpliceSplit,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum SpliceSplit {
+    Valid,
+    #[default]
+    Test,
 }
 
 fn create_checkpoint_dir(base_dir: &str) -> Result<PathBuf> {
@@ -187,22 +208,53 @@ struct Augment {
     flip: bool,
     noise_std: f64,
     max_start_line: usize,
+    splice_prob: f64,
 }
 
+/// Lines a training splice may cut at. The evaluation cuts at 32 to 96
+/// (`splice::CUTS`); training covers a wider range so that it does not
+/// learn those positions.
+const SPLICE_CUT_RANGE: std::ops::RangeInclusive<usize> = 16..=112;
+
 impl Augment {
-    fn apply<B: Backend>(&self, scans: Scans<B>, rng: &mut StdRng) -> Scans<B> {
+    /// The augmented scans and the label of every line, `[batch, lines]`.
+    fn apply<B: Backend>(
+        &self,
+        scans: Scans<B>,
+        targets: Tensor<B, 1, Int>,
+        rng: &mut StdRng,
+    ) -> (Scans<B>, Tensor<B, 2, Int>) {
         let Scans { mut lines, mut amplitudes } = scans;
-        let [batch, num_lines, _] = lines.dims();
+        let [batch, num_lines, pixels] = lines.dims();
+        let mut targets = targets.reshape([batch, 1]).repeat_dim(1, num_lines);
+
+        // A spliced scan continues below the cut with the scan after it in
+        // the batch, which the loader has shuffled. Partners of the same
+        // class are kept: they change the scene but not the label, and
+        // without them the model could learn to switch on any new scene.
+        if self.splice_prob > 0.0 && batch > 1 && rng.random_bool(self.splice_prob) {
+            let cut = rng.random_range(SPLICE_CUT_RANGE.clone()).min(num_lines - 1);
+            let device = lines.device();
+            let partner = Tensor::<B, 1, Int>::from_data(
+                TensorData::new((0..batch).map(|i| ((i + 1) % batch) as i64).collect(), [batch]),
+                &device,
+            );
+            let bottom = |t: Tensor<B, 3>| t.select(0, partner.clone()).slice([0..batch, cut..num_lines, 0..pixels]);
+            lines = Tensor::cat(vec![lines.clone().slice([0..batch, 0..cut, 0..pixels]), bottom(lines)], 1);
+            let below = |t: Tensor<B, 2>| t.select(0, partner.clone()).slice([0..batch, cut..num_lines]);
+            amplitudes = Tensor::cat(vec![amplitudes.clone().slice([0..batch, 0..cut]), below(amplitudes)], 1);
+            let below_int = |t: Tensor<B, 2, Int>| t.select(0, partner.clone()).slice([0..batch, cut..num_lines]);
+            targets = Tensor::cat(vec![targets.clone().slice([0..batch, 0..cut]), below_int(targets)], 1);
+        }
 
         // Half of the batches keep the whole scan. A later start shortens the
         // sequence, so without this the last positions would almost never be
         // trained, and those are the ones a full scan is scored on.
         if self.max_start_line > 0 && rng.random_bool(0.5) {
             let start = rng.random_range(1..=self.max_start_line.min(num_lines - 1));
-            {
-                lines = lines.slice([0..batch, start..num_lines]);
-                amplitudes = amplitudes.slice([0..batch, start..num_lines]);
-            }
+            lines = lines.slice([0..batch, start..num_lines]);
+            amplitudes = amplitudes.slice([0..batch, start..num_lines]);
+            targets = targets.slice([0..batch, start..num_lines]);
         }
         // Mirroring the fast axis keeps the order of the lines, and with it
         // the direction of time. The slow axis is never flipped.
@@ -213,7 +265,7 @@ impl Augment {
             let noise = lines.random_like(Distribution::Normal(0.0, self.noise_std));
             lines = lines + noise;
         }
-        Scans { lines, amplitudes }
+        (Scans { lines, amplitudes }, targets)
     }
 }
 
@@ -378,17 +430,22 @@ where
             step += 1;
             let lr = args.learning_rate * (step as f64 / warmup_steps as f64).min(1.0);
             let n = batch.targets.dims()[0];
-            let scans = augment.apply(Scans { lines: batch.images, amplitudes: batch.amplitudes }, &mut rng);
+            let (scans, line_targets) =
+                augment.apply(Scans { lines: batch.images, amplitudes: batch.amplitudes }, batch.targets, &mut rng);
 
             // A causal model is trained on its prediction after every line,
-            // each against the label of the image.
+            // each against the label of that line; the others on the label
+            // of the last line, which is the image's own.
             let loss = match model.forward_lines(scans.clone()) {
                 Some(per_line) => {
                     let [b, num_lines, classes] = per_line.dims();
-                    let targets = batch.targets.reshape([b, 1]).repeat_dim(1, num_lines).reshape([b * num_lines]);
-                    criterion.forward(per_line.reshape([b * num_lines, classes]), targets)
+                    criterion.forward(per_line.reshape([b * num_lines, classes]), line_targets.reshape([b * num_lines]))
                 }
-                None => criterion.forward(model.forward(scans), batch.targets),
+                None => {
+                    let [b, num_lines] = line_targets.dims();
+                    let targets = line_targets.slice([0..b, num_lines - 1..num_lines]).reshape([b]);
+                    criterion.forward(model.forward(scans), targets)
+                }
             };
             loss_sum += loss.clone().into_scalar().to_f64() * n as f64;
             seen += n;
@@ -522,9 +579,9 @@ where
     Ok(out)
 }
 
-/// Score the run in `run_dir` on spliced test scans and write `splice.json`
-/// next to its other results.
-fn splice_eval(run_dir: &Path, data_path: &str) -> Result<()> {
+/// Score the run in `run_dir` on spliced scans of `split` and write
+/// `splice.json` (test) or `splice_valid.json` next to its other results.
+fn splice_eval(run_dir: &Path, data_path: &str, split: SpliceSplit) -> Result<()> {
     let config = File::open(run_dir.join("config.json")).with_context(|| format!("no config.json in {}", run_dir.display()))?;
     let mut args: Args = serde_json::from_reader(config).context("reading the run's config.json")?;
     args.data_path = data_path.to_string();
@@ -549,7 +606,11 @@ fn splice_eval(run_dir: &Path, data_path: &str) -> Result<()> {
         .load_file(run_dir.join("model"), &CompactRecorder::new(), &device)
         .context("loading the model")?;
 
-    let test = &splits.test;
+    let (test, out_name) = match split {
+        SpliceSplit::Test => (&splits.test, "splice.json"),
+        SpliceSplit::Valid => (&splits.valid, "splice_valid.json"),
+    };
+    println!("splicing scans of the {split:?} split");
     let fresh_lines = *splice::AFTER.last().unwrap();
     // The pairs depend on the split only, so every run on one split is
     // scored on the same splices.
@@ -587,7 +648,7 @@ fn splice_eval(run_dir: &Path, data_path: &str) -> Result<()> {
         results.insert(name.to_string(), serde_json::to_value(&report)?);
     }
 
-    serde_json::to_writer_pretty(File::create(run_dir.join("splice.json"))?, &results)?;
+    serde_json::to_writer_pretty(File::create(run_dir.join(out_name))?, &results)?;
     Ok(())
 }
 
@@ -602,7 +663,7 @@ fn subsample(samples: &Arc<Samples>, every: usize) -> Arc<Samples> {
 fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(run_dir) = &args.splice_eval {
-        return splice_eval(run_dir, &args.data_path);
+        return splice_eval(run_dir, &args.data_path, args.splice_split);
     }
 
     let dir = create_checkpoint_dir(&args.checkpoint_base_dir).context("creating the checkpoint directory")?;
@@ -641,10 +702,12 @@ fn main() -> Result<()> {
         flip: args.flip,
         noise_std: args.noise_std,
         max_start_line: if args.model == ModelKind::Sequential { args.max_start_line } else { 0 },
+        // A splice needs a label per line, which only the causal model uses.
+        splice_prob: if args.model == ModelKind::Sequential { args.splice_prob } else { 0.0 },
     };
     println!(
-        "augmentation: flip {}, noise std {}, start line 0..={}",
-        augment.flip, augment.noise_std, augment.max_start_line
+        "augmentation: flip {}, noise std {}, start line 0..={}, splice probability {}",
+        augment.flip, augment.noise_std, augment.max_start_line, augment.splice_prob
     );
 
     println!("\nmodel: {:?}, checkpoints: {}", args.model, dir.display());
@@ -673,5 +736,62 @@ fn main() -> Result<()> {
             let model = sequential_config(&args).init::<MyAutodiffBackend>(&device);
             train(model, &splits, &train_samples, &augment, &args, &dir, &device)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type B = burn::backend::NdArray;
+
+    /// Scan `i` of the batch has every pixel and amplitude equal to `i`,
+    /// and class `i`.
+    fn batch(n: usize, lines: usize) -> (Scans<B>, Tensor<B, 1, Int>) {
+        let device = Default::default();
+        let pixels: Vec<f32> = (0..n).flat_map(|i| std::iter::repeat_n(i as f32, lines * 4)).collect();
+        let amplitudes: Vec<f32> = (0..n).flat_map(|i| std::iter::repeat_n(i as f32, lines)).collect();
+        let scans = Scans {
+            lines: Tensor::from_data(TensorData::new(pixels, [n, lines, 4]), &device),
+            amplitudes: Tensor::from_data(TensorData::new(amplitudes, [n, lines]), &device),
+        };
+        let targets = Tensor::from_data(TensorData::new((0..n as i64).collect::<Vec<_>>(), [n]), &device);
+        (scans, targets)
+    }
+
+    #[test]
+    fn a_splice_switches_scan_and_label_at_one_cut() {
+        let augment = Augment { flip: false, noise_std: 0.0, max_start_line: 0, splice_prob: 1.0 };
+        let (n, lines) = (3, SIDE);
+        for seed in 0..20 {
+            let (scans, targets) = batch(n, lines);
+            let (out, labels) = augment.apply(scans, targets, &mut StdRng::seed_from_u64(seed));
+            let pixels = to_vec(out.lines);
+            let amplitudes = to_vec(out.amplitudes);
+            let labels: Vec<i64> = labels.into_data().convert::<i64>().to_vec().unwrap();
+
+            let cut = (0..lines).find(|&l| labels[l] != 0).expect("scan 0 never switches");
+            assert!(SPLICE_CUT_RANGE.contains(&cut), "cut {cut}");
+            for i in 0..n {
+                for l in 0..lines {
+                    let source = if l < cut { i } else { (i + 1) % n };
+                    assert_eq!(labels[i * lines + l], source as i64);
+                    assert_eq!(amplitudes[i * lines + l], source as f32);
+                    assert_eq!(pixels[(i * lines + l) * 4], source as f32);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn without_splicing_every_line_has_the_image_label() {
+        let augment = Augment { flip: false, noise_std: 0.0, max_start_line: 32, splice_prob: 0.0 };
+        let (scans, targets) = batch(2, SIDE);
+        let (out, labels) = augment.apply(scans, targets, &mut StdRng::seed_from_u64(1));
+        let [_, lines] = labels.dims();
+        assert_eq!(out.lines.dims()[1], lines);
+        let labels: Vec<i64> = labels.into_data().convert::<i64>().to_vec().unwrap();
+        assert!(labels[..lines].iter().all(|&c| c == 0));
+        assert!(labels[lines..].iter().all(|&c| c == 1));
     }
 }

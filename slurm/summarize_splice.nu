@@ -2,27 +2,47 @@
 
 # Summarise splice evaluations: one row per variant, mean over seeds.
 #
-#   nu slurm/summarize_splice.nu <dir>
+#   nu slurm/summarize_splice.nu [--valid] <dir>
 #
 # Expects <dir>/<variant>_seed<n>/<run>/splice.json, written by
-# `spm-transformer --splice-eval <run>`.
+# `spm-transformer --splice-eval <run>`; with `--valid`, the
+# splice_valid.json of `--splice-split valid`.
 
 def mean [values: list<float>] {
   $values | math avg | math round --precision 3
 }
 
-def main [dir: path] {
-  let runs = (glob $"($dir)/*/*/splice.json" | each {|file|
+def main [
+  dir: path
+  --valid # read splice_valid.json and print the full-scan validation scores too
+] {
+  let name = if $valid { "splice_valid.json" } else { "splice.json" }
+  let runs = (glob $"($dir)/*/*/($name)" | each {|file|
     {
       variant: ($file | path dirname | path dirname | path basename | str replace --regex '_seed\d+$' '')
       splice: (open $file)
+      results: (open ($file | path dirname | path join "results.json"))
     }
   })
   if ($runs | is-empty) {
-    print $"no splice.json under ($dir)"
+    print $"no ($name) under ($dir)"
     return
   }
   let groups = ($runs | group-by variant --to-table | sort-by variant)
+
+  if $valid {
+    # What splicing costs on whole, unspliced scans.
+    print "Whole validation scans"
+    print ($groups | each {|g|
+      {
+        variant: $g.variant
+        runs: ($g.items | length)
+        "mean AUROC": (mean ($g.items | each {|r| $r.results.valid.mean_auroc }))
+        "balanced accuracy": (mean ($g.items | each {|r| $r.results.valid.balanced_accuracy }))
+      }
+    })
+    print ""
+  }
 
   print "Class change: share predicting the new class, by lines after the cut (balanced)"
   print ($groups | each {|g|
