@@ -86,6 +86,9 @@ pub struct Splits {
     /// Images in the file, and how many the label filter kept.
     pub total: usize,
     pub kept: usize,
+    /// Mean and standard deviation of the log line scales of the training
+    /// split, which standardise the amplitudes of every split.
+    pub amplitude_stats: (f64, f64),
 }
 
 pub struct SplitConfig {
@@ -151,7 +154,35 @@ pub fn load(path: &str, config: &SplitConfig) -> Result<Splits> {
         class_weights,
         total,
         kept,
+        amplitude_stats: (mean, std),
     })
+}
+
+/// The images at `positions`, preprocessed like a split, whatever their
+/// label. `targets` are all 0: the caller has labels of its own.
+pub fn load_positions(path: &str, positions: &[usize], amplitude_stats: (f64, f64)) -> Result<Samples> {
+    let file = File::open(path).with_context(|| format!("failed to open {path}"))?;
+    let mut npz = NpzReader::new(file)?;
+    let images: Array3<f32> = npz.by_name("images").context("reading `images`")?;
+    let (total, h, w) = images.dim();
+    if h != SIDE || w != SIDE {
+        bail!("expected {SIDE}x{SIDE} images, got {h}x{w}");
+    }
+    let images = images.as_standard_layout();
+    let raw = images.as_slice().context("images are not contiguous")?;
+
+    let mut samples = Samples::new();
+    for &position in positions {
+        if position >= total {
+            bail!("position {position} is past the end of the file ({total} images)");
+        }
+        samples.pixels.extend_from_slice(&raw[position * PIXELS..(position + 1) * PIXELS]);
+        samples.targets.push(0);
+        samples.positions.push(position);
+    }
+    let stds = flatten_lines(&mut samples.pixels, SIDE);
+    samples.amplitudes = log_amplitudes(&stds, amplitude_stats.0, amplitude_stats.1);
+    Ok(samples)
 }
 
 #[derive(Clone)]

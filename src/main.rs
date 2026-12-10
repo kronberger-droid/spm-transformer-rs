@@ -4,6 +4,7 @@ mod labels;
 mod metrics;
 mod model;
 mod preprocess;
+mod realchange;
 mod sequential;
 mod splice;
 mod split;
@@ -189,6 +190,18 @@ struct Args {
     #[arg(long)]
     #[serde(default, skip_serializing)]
     export_tip_changes: Option<PathBuf>,
+
+    /// Do not train. Load the run in this directory and score it on the
+    /// hand-labelled real tip changes of `--tip-labels`; see
+    /// `src/realchange.rs`. Writes `tipchange.json` into the run.
+    #[arg(long, requires = "tip_labels")]
+    #[serde(default, skip_serializing)]
+    tip_change_eval: Option<PathBuf>,
+
+    /// The CSV written by `tools/label-tip-changes.html`.
+    #[arg(long)]
+    #[serde(default, skip_serializing)]
+    tip_labels: Option<PathBuf>,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -677,6 +690,91 @@ fn splice_eval(run_dir: &Path, data_path: &str, split: SpliceSplit) -> Result<()
     Ok(())
 }
 
+/// Score the run in `run_dir` on the hand-labelled real tip changes of
+/// `labels_path` and write `tipchange.json` next to its other results.
+fn tip_change_eval(run_dir: &Path, data_path: &str, labels_path: &Path) -> Result<()> {
+    let config = File::open(run_dir.join("config.json")).with_context(|| format!("no config.json in {}", run_dir.display()))?;
+    let mut args: Args = serde_json::from_reader(config).context("reading the run's config.json")?;
+    args.data_path = data_path.to_string();
+    anyhow::ensure!(
+        args.model == ModelKind::Sequential,
+        "the run is a {:?} model; only the sequential model predicts per line",
+        args.model
+    );
+
+    let labels = realchange::parse(&std::fs::read_to_string(labels_path).with_context(|| format!("reading {}", labels_path.display()))?)?;
+    let (changes, baseline, counts) = realchange::select(&labels);
+    println!("{counts:?}");
+
+    let device = Default::default();
+    // The amplitudes are standardised with the training split of the run.
+    let splits = data::load(
+        &args.data_path,
+        &SplitConfig {
+            chunk: args.split_chunk,
+            train_ratio: args.train_ratio,
+            val_ratio: args.val_ratio,
+            seed: args.split_seed,
+        },
+    )?;
+    let positions: Vec<usize> = labels.iter().map(|l| l.position).collect();
+    let samples = data::load_positions(&args.data_path, &positions, splits.amplitude_stats)?;
+    let model = sequential_config(&args)
+        .init::<MyBackend>(&device)
+        .load_file(run_dir.join("model"), &CompactRecorder::new(), &device)
+        .context("loading the model")?;
+
+    // Image `i` on its own: a "splice" of the image with itself.
+    let whole: Vec<splice::Pair> = (0..labels.len()).map(|i| splice::Pair { top: i, bottom: i, cut: 0 }).collect();
+    let predictions = predict_lines(&model, &whole, |p| splice::assemble(&samples, p), SIDE, &device)?;
+
+    let fresh_lines = *splice::AFTER.last().unwrap();
+    let starts: Vec<splice::Pair> = changes
+        .iter()
+        .filter(|&&(_, line)| line + fresh_lines <= SIDE)
+        .map(|&(i, line)| splice::Pair { top: i, bottom: i, cut: line })
+        .collect();
+    let fresh_predictions = predict_lines(&model, &starts, |p| splice::fresh_start(&samples, p, fresh_lines), fresh_lines, &device)?;
+    let mut fresh: Vec<Option<Vec<usize>>> = vec![None; labels.len()];
+    for (pair, prediction) in starts.iter().zip(fresh_predictions) {
+        fresh[pair.top] = Some(prediction);
+    }
+
+    let movement = realchange::movement(&changes, &baseline, &predictions);
+    let (class_change, same_class) = realchange::report(&labels, &changes, &predictions, &fresh, CLASS_NAMES.len());
+
+    let show = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.3}"));
+    println!(
+        "prediction moves within 8 lines: at the change {}, away from it {}, without a change {}",
+        show(movement.at_change),
+        show(movement.away_from_change),
+        show(movement.no_change)
+    );
+    for (name, report) in [("class change", &class_change), ("same class", &same_class)] {
+        let Some(r) = report else {
+            println!("{name}: no labelled changes with both states in lines 16 to 96");
+            continue;
+        };
+        println!("\n{name}: {} real changes", r.pairs);
+        for a in &r.after {
+            println!(
+                "  {:3} lines after the change   predicts the new state {:.3}   still the old {:.3}   fresh start {:.3}",
+                a.lines, a.new_class, a.old_class, a.fresh_start
+            );
+        }
+        println!(
+            "  right before {:.3}, not switched within 32 {:.3}, median delay {}",
+            r.right_before,
+            r.not_switched,
+            r.median_delay.map_or("-".to_string(), |d| d.to_string())
+        );
+    }
+
+    let report = realchange::RealReport { counts, movement, class_change, same_class };
+    serde_json::to_writer_pretty(File::create(run_dir.join("tipchange.json"))?, &report)?;
+    Ok(())
+}
+
 /// Every n-th image of `samples`, for quick runs.
 fn subsample(samples: &Arc<Samples>, every: usize) -> Arc<Samples> {
     if every <= 1 {
@@ -689,6 +787,9 @@ fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(run_dir) = &args.splice_eval {
         return splice_eval(run_dir, &args.data_path, args.splice_split);
+    }
+    if let (Some(run_dir), Some(labels)) = (&args.tip_change_eval, &args.tip_labels) {
+        return tip_change_eval(run_dir, &args.data_path, labels);
     }
     if let Some(out) = &args.export_tip_changes {
         return tipchange::export(
