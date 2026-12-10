@@ -42,10 +42,10 @@ def main [...dirs: path] {
 
   let with_change = ($groups | where {|g| $g.items | all {|x| $x.r.class_change != null } })
   if ($with_change | is-empty) {
-    print "\nno real class changes with both states in lines 16 to 96"
+    print "\nno real class change with both states and 16 clean lines before, 32 after"
     return
   }
-  print $"\nReal class changes \(($with_change | first | get items | first | get r.class_change.pairs) images\): new state, by lines after the change \(balanced\)"
+  print $"\nReal class changes \(($with_change | first | get items | first | get r.class_change.pairs) changes\): new state, by lines after the change \(balanced\)"
   print ($with_change | each {|g|
     let steps = ($g.items | first | get r.class_change.after | get lines)
     $steps | enumerate | reduce --fold {variant: $g.variant} {|s, row|

@@ -4,9 +4,11 @@
 <meta charset="utf-8">
 <title>Label tip changes</title>
 <style>
-  :root { --bg: #fafaf8; --fg: #1d1d1b; --muted: #6b6b66; --line: #d9d9d4; --mark: #e0312b; --hover: #2b7be0; --accent: #2e7d32; }
+  :root { --bg: #fafaf8; --fg: #1d1d1b; --muted: #6b6b66; --line: #d9d9d4; --mark: #e0312b; --hover: #2b7be0; --accent: #2e7d32;
+          --c0: #2b7be0; --c1: #d97706; --c2: #2e7d32; --c3: #8e44ad; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #1b1b1a; --fg: #ecece8; --muted: #9b9b95; --line: #3a3a37; --mark: #ff5a52; --hover: #5aa2ff; --accent: #6cc070; }
+    :root { --bg: #1b1b1a; --fg: #ecece8; --muted: #9b9b95; --line: #3a3a37; --mark: #ff5a52; --hover: #5aa2ff; --accent: #6cc070;
+            --c0: #5aa2ff; --c1: #f59e0b; --c2: #6cc070; --c3: #c084fc; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
@@ -16,12 +18,13 @@
   button, label.btn { font: inherit; padding: 4px 10px; border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 6px; cursor: pointer; }
   button:hover, label.btn:hover { border-color: var(--muted); }
   button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  button.small { padding: 1px 7px; font-size: 12px; }
   main { display: flex; gap: 20px; padding: 16px; align-items: flex-start; }
   .views { display: flex; gap: 10px; }
   figure { margin: 0; }
   figcaption { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
   canvas { display: block; image-rendering: pixelated; cursor: crosshair; border: 1px solid var(--line); }
-  aside { min-width: 280px; max-width: 360px; }
+  aside { min-width: 300px; max-width: 380px; }
   aside h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 6px; }
   aside h2:first-child { margin-top: 0; }
   .row { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -29,7 +32,10 @@
   .kv span:nth-child(odd) { color: var(--muted); }
   .bar { height: 8px; background: var(--fg); opacity: .7; border-radius: 2px; }
   .scores { display: grid; grid-template-columns: 90px 1fr 36px; gap: 3px 8px; align-items: center; font-size: 12px; }
-  #lines { font-variant-numeric: tabular-nums; }
+  .segment { display: grid; grid-template-columns: 70px 1fr; gap: 6px; align-items: center; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+  .segment.current .range { font-weight: 600; }
+  .range { font-size: 12px; }
+  .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
   .done { color: var(--accent); }
   kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
   .help { color: var(--muted); font-size: 12px; line-height: 1.8; }
@@ -52,12 +58,13 @@
     <div class="views">
       <figure><figcaption>lines, as the model sees them</figcaption><canvas id="lines-view"></canvas></figure>
       <figure><figcaption>levelled heights</figcaption><canvas id="raw-view"></canvas></figure>
-      <figure><figcaption>log line scale</figcaption><canvas id="scale-view"></canvas></figure>
+      <figure><figcaption>state · log line scale</figcaption><canvas id="scale-view"></canvas></figure>
     </div>
     <p class="help">
-      Line 0 is the first scanned line, at the top. Mark the <b>first line that shows the new tip</b>.<br>
-      <kbd>click</kbd> set the change line · <kbd>shift</kbd>+<kbd>click</kbd> add another · <kbd>alt</kbd>+<kbd>click</kbd> remove the nearest · <kbd>⌫</kbd> clear lines<br>
-      <kbd>1</kbd>–<kbd>4</kbd> state before · <kbd>shift</kbd>+<kbd>1</kbd>–<kbd>4</kbd> state after · <kbd>x</kbd> clear states<br>
+      Line 0 is the first scanned line, at the top. A change line is the <b>first line that shows the new tip</b>;
+      the lines split the scan into segments, one tip state each.<br>
+      <kbd>click</kbd> add a change line · <kbd>click</kbd> on a line removes it · <kbd>⌫</kbd> clear all lines<br>
+      <kbd>1</kbd>–<kbd>4</kbd> state of the segment under the mouse (again to clear) · <kbd>x</kbd> clear all states<br>
       <kbd>n</kbd> no visible change · <kbd>c</kbd> change runs along columns · <kbd>u</kbd> unsure<br>
       <kbd>→</kbd>/<kbd>enter</kbd> next · <kbd>←</kbd> previous · <kbd>j</kbd> next unlabelled
     </p>
@@ -69,13 +76,8 @@
     <h2>Labellers' scores</h2>
     <div class="scores" id="scores"></div>
 
-    <h2>Change lines</h2>
-    <div id="lines">none</div>
-
-    <h2>State before</h2>
-    <div class="row" id="before"></div>
-    <h2>State after</h2>
-    <div class="row" id="after"></div>
+    <h2>Segments</h2>
+    <div id="segments"></div>
 
     <h2>Flags</h2>
     <div class="row" id="flags"></div>
@@ -94,20 +96,38 @@
 
 // The four classes of the model (src/labels.rs), in index order.
 const CLASSES = ["atoms", "asymmetries/dimers", "rows", "defects/bad"];
+const SHORT = ["atoms", "asym", "rows", "defect"];
 const FLAGS = [["no_change", "n", "no visible change"], ["columns", "c", "along columns"], ["unsure", "u", "unsure"]];
-// Screen pixels per image pixel, set from the window size in layout().
-let ZOOM = 4;
+// A click this close to an existing change line removes it.
+const SNAP = 1;
 
+let ZOOM = 4;         // screen pixels per image pixel, set in layout()
 let data = null;      // the export
 let labels = {};      // position -> label
 let index = 0;
 let hoverRow = null;
+let lastRow = null;   // where the mouse last was, for keys pressed off the image
 let storageKey = null;
 
 const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.body).getPropertyValue(name);
 
+// A label: sorted change lines, and one state per segment (lines + 1 of
+// them, null where unknown).
 function emptyLabel() {
-  return { lines: [], before: null, after: null, no_change: false, columns: false, unsure: false, at: null };
+  return { lines: [], states: [null], no_change: false, columns: false, unsure: false, at: null };
+}
+
+// Labels of the first version had `before` and `after` instead of states.
+function upgrade(l) {
+  if (!l.states) {
+    l.states = l.lines.length === 1 ? [l.before ?? null, l.after ?? null] : Array(l.lines.length + 1).fill(null);
+    delete l.before; delete l.after;
+  }
+  l.lines.sort((a, b) => a - b);
+  while (l.states.length < l.lines.length + 1) l.states.push(null);
+  l.states.length = l.lines.length + 1;
+  return l;
 }
 
 function labelOf(position) {
@@ -117,6 +137,24 @@ function labelOf(position) {
 
 function isLabelled(l) {
   return !!l && (l.lines.length > 0 || l.no_change);
+}
+
+// Index of the segment that holds `row`.
+function segmentOf(l, row) {
+  return l.lines.filter((line) => line <= row).length;
+}
+
+function addLine(l, row) {
+  const s = segmentOf(l, row);
+  l.lines.splice(s, 0, row);
+  // The upper part keeps the segment's state; the new lower part is open.
+  l.states.splice(s + 1, 0, null);
+}
+
+function removeLine(l, k) {
+  l.lines.splice(k, 1);
+  // The merged segment keeps the state of its upper part.
+  l.states.splice(k + 1, 1);
 }
 
 function decode(b64) {
@@ -134,10 +172,10 @@ function load(json) {
     img.rawBytes = decode(img.raw);
     img.lineBytes = decode(img.lines);
   }
-  // One store per export: the positions identify it.
   const pos = data.images.map((i) => i.position);
   storageKey = `tipchange-labels:${data.data_path}:${data.split_seed}:${pos.length}:${pos[0]}:${pos[pos.length - 1]}`;
   labels = JSON.parse(localStorage.getItem(storageKey) || "{}");
+  for (const l of Object.values(labels)) upgrade(l);
   index = 0;
   const first = data.images.findIndex((i) => !isLabelled(labels[i.position]));
   if (first >= 0) index = first;
@@ -150,7 +188,7 @@ function load(json) {
 // panel fit the window next to each other.
 function layout() {
   if (!data) return;
-  const width = (window.innerWidth - 340 - 80 - 80) / 2;
+  const width = (window.innerWidth - 360 - 90 - 80) / 2;
   const height = window.innerHeight - 230;
   ZOOM = Math.max(2, Math.min(6, Math.floor(Math.min(width, height) / data.side)));
   for (const id of ["lines-view", "raw-view"]) {
@@ -159,7 +197,7 @@ function layout() {
     c.style.width = data.side * ZOOM + "px"; c.style.height = data.side * ZOOM + "px";
   }
   const s = $("scale-view");
-  s.width = 80; s.height = data.side * ZOOM;
+  s.width = 90; s.height = data.side * ZOOM;
   render();
 }
 window.addEventListener("resize", layout);
@@ -189,29 +227,49 @@ function drawImage(canvas, bytes) {
   }
   ctx.putImageData(img, 0, 0);
   const l = labelOf(data.images[index].position);
-  const style = getComputedStyle(document.body);
   ctx.globalAlpha = 0.9;
-  for (const row of l.lines) {
-    ctx.fillStyle = style.getPropertyValue("--mark");
-    ctx.fillRect(0, row, n, 1);
-  }
+  ctx.fillStyle = css("--mark");
+  for (const row of l.lines) ctx.fillRect(0, row, n, 1);
   if (hoverRow !== null) {
     ctx.globalAlpha = 0.6;
-    ctx.fillStyle = style.getPropertyValue("--hover");
+    ctx.fillStyle = css("--hover");
     ctx.fillRect(0, hoverRow, n, 1);
   }
   ctx.globalAlpha = 1;
 }
 
+// Left: a strip per segment in the colour of its state. Right: the log
+// line scale, where a change often shows as a step.
 function drawScale(canvas, values) {
   const ctx = canvas.getContext("2d");
-  const style = getComputedStyle(document.body);
-  const w = canvas.width, h = canvas.height;
+  const w = canvas.width, h = canvas.height, strip = 26;
   ctx.clearRect(0, 0, w, h);
+  const l = labelOf(data.images[index].position);
+
+  const bounds = [0, ...l.lines, data.side];
+  ctx.font = "10px system-ui, sans-serif";
+  ctx.textBaseline = "top";
+  for (let s = 0; s < bounds.length - 1; s++) {
+    const y0 = bounds[s] * ZOOM, y1 = bounds[s + 1] * ZOOM;
+    const state = l.states[s];
+    ctx.fillStyle = state === null ? css("--line") : css(`--c${state}`);
+    ctx.globalAlpha = state === null ? 0.5 : 0.85;
+    ctx.fillRect(0, y0, strip, y1 - y0);
+    ctx.globalAlpha = 1;
+    if (y1 - y0 > 14) {
+      ctx.save();
+      ctx.translate(strip / 2 + 4, y0 + 4);
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = state === null ? css("--muted") : "#fff";
+      ctx.fillText(state === null ? "?" : SHORT[state], 0, 0);
+      ctx.restore();
+    }
+  }
+
   const finite = values.filter(Number.isFinite);
   const lo = Math.min(...finite), hi = Math.max(...finite);
-  const x = (v) => 4 + (w - 8) * (hi > lo ? (v - lo) / (hi - lo) : 0.5);
-  ctx.strokeStyle = style.getPropertyValue("--fg");
+  const x = (v) => strip + 6 + (w - strip - 10) * (hi > lo ? (v - lo) / (hi - lo) : 0.5);
+  ctx.strokeStyle = css("--fg");
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   values.forEach((v, row) => {
@@ -219,13 +277,13 @@ function drawScale(canvas, values) {
     row === 0 ? ctx.moveTo(x(v), y) : ctx.lineTo(x(v), y);
   });
   ctx.stroke();
-  const l = labelOf(data.images[index].position);
-  ctx.fillStyle = style.getPropertyValue("--mark");
-  for (const row of l.lines) ctx.fillRect(0, row * ZOOM, w, ZOOM);
+
+  ctx.fillStyle = css("--mark");
+  for (const row of l.lines) ctx.fillRect(0, row * ZOOM, w, Math.max(1, ZOOM / 2));
   if (hoverRow !== null) {
-    ctx.fillStyle = style.getPropertyValue("--hover");
+    ctx.fillStyle = css("--hover");
     ctx.globalAlpha = 0.6;
-    ctx.fillRect(0, hoverRow * ZOOM, w, ZOOM);
+    ctx.fillRect(0, hoverRow * ZOOM, w, Math.max(1, ZOOM / 2));
     ctx.globalAlpha = 1;
   }
 }
@@ -241,7 +299,7 @@ function render() {
   $("progress").textContent = `${index + 1} / ${data.images.length} · ${done} labelled`;
 
   $("info").innerHTML = "";
-  for (const [k, v] of [["position", img.position], ["split", img.split], ["status", isLabelled(l) ? "labelled" : "open"], ["hover line", hoverRow ?? "–"]]) {
+  for (const [k, v] of [["position", img.position], ["split", img.split], ["status", isLabelled(l) ? "labelled" : "open"], ["changes", l.lines.length], ["mouse on line", hoverRow ?? "–"]]) {
     const a = document.createElement("span"); a.textContent = k;
     const b = document.createElement("span"); b.textContent = v;
     if (k === "status" && isLabelled(l)) b.className = "done";
@@ -258,18 +316,28 @@ function render() {
     $("scores").append(n, track, v);
   });
 
-  $("lines").textContent = l.lines.length ? l.lines.slice().sort((a, b) => a - b).join(", ") + (l.lines.length > 1 ? "  (several changes)" : "") : "none";
-
-  for (const which of ["before", "after"]) {
-    const box = $(which);
-    box.innerHTML = "";
+  // One row per segment, with its line range and a button per state.
+  $("segments").innerHTML = "";
+  const bounds = [0, ...l.lines, data.side];
+  const current = lastRow === null ? null : segmentOf(l, lastRow);
+  for (let s = 0; s < bounds.length - 1; s++) {
+    const row = document.createElement("div");
+    row.className = "segment" + (s === current ? " current" : "");
+    const range = document.createElement("span");
+    range.className = "range";
+    range.textContent = `${bounds[s]}–${bounds[s + 1] - 1}`;
+    const buttons = document.createElement("div");
+    buttons.className = "row";
     CLASSES.forEach((name, k) => {
       const b = document.createElement("button");
-      b.textContent = `${which === "after" ? "⇧" : ""}${k + 1} ${name}`;
-      if (l[which] === k) b.className = "on";
-      b.onclick = () => { l[which] = l[which] === k ? null : k; touch(); };
-      box.append(b);
+      b.className = "small" + (l.states[s] === k ? " on" : "");
+      b.innerHTML = `<span class="swatch" style="background:var(--c${k})"></span>${k + 1} ${SHORT[k]}`;
+      b.title = name;
+      b.onclick = () => { l.states[s] = l.states[s] === k ? null : k; touch(); };
+      buttons.append(b);
     });
+    row.append(range, buttons);
+    $("segments").append(row);
   }
 
   $("flags").innerHTML = "";
@@ -298,28 +366,23 @@ function rowAt(e, canvas) {
 
 for (const id of ["lines-view", "raw-view", "scale-view"]) {
   const c = $(id);
-  c.addEventListener("mousemove", (e) => { if (data) { hoverRow = rowAt(e, c); render(); } });
+  c.addEventListener("mousemove", (e) => { if (data) { hoverRow = rowAt(e, c); lastRow = hoverRow; render(); } });
   c.addEventListener("mouseleave", () => { if (data) { hoverRow = null; render(); } });
   c.addEventListener("click", (e) => {
     if (!data) return;
     const row = rowAt(e, c);
     const l = labelOf(data.images[index].position);
-    if (e.altKey) {
-      if (!l.lines.length) return;
-      const nearest = l.lines.reduce((a, b) => Math.abs(b - row) < Math.abs(a - row) ? b : a);
-      l.lines = l.lines.filter((r) => r !== nearest);
-    } else if (e.shiftKey) {
-      if (!l.lines.includes(row)) l.lines.push(row);
-    } else {
-      l.lines = [row];
-    }
-    l.no_change = l.lines.length ? false : l.no_change;
+    const near = l.lines.findIndex((line) => Math.abs(line - row) <= SNAP);
+    if (near >= 0) removeLine(l, near);
+    else if (row > 0) addLine(l, row);
+    if (l.lines.length) l.no_change = false;
     touch();
   });
 }
 
 function go(to) {
   index = Math.max(0, Math.min(data.images.length - 1, to));
+  lastRow = null;
   render();
 }
 
@@ -336,24 +399,27 @@ $("next").onclick = () => data && go(index + 1);
 $("jump").onclick = () => data && nextUnlabelled();
 
 document.addEventListener("keydown", (e) => {
-  if (!data || e.target.tagName === "INPUT") return;
+  if (!data || e.target.tagName === "INPUT" || e.ctrlKey || e.metaKey) return;
   const l = labelOf(data.images[index].position);
   const digit = /^Digit([1-4])$/.exec(e.code);
   if (digit) {
     const k = Number(digit[1]) - 1;
-    const which = e.shiftKey ? "after" : "before";
-    l[which] = l[which] === k ? null : k;
+    // The segment under the mouse; before the mouse has been on the
+    // image, the first segment without a state.
+    let s = lastRow === null ? l.states.findIndex((v) => v === null) : segmentOf(l, lastRow);
+    if (s < 0) s = 0;
+    l.states[s] = l.states[s] === k ? null : k;
     touch();
   } else if (e.key === "ArrowRight" || e.key === "Enter") go(index + 1);
   else if (e.key === "ArrowLeft") go(index - 1);
   else if (e.key === "j") nextUnlabelled();
-  else if (e.key === "Backspace") { l.lines = []; touch(); }
-  else if (e.key === "x") { l.before = null; l.after = null; touch(); }
+  else if (e.key === "Backspace") { l.lines = []; l.states = [l.states[0]]; touch(); }
+  else if (e.key === "x") { l.states = l.states.map(() => null); touch(); }
   else {
     const flag = FLAGS.find(([, shortcut]) => shortcut === e.key);
     if (!flag) return;
     l[flag[0]] = !l[flag[0]];
-    if (flag[0] === "no_change" && l.no_change) l.lines = [];
+    if (flag[0] === "no_change" && l.no_change) { l.lines = []; l.states = [l.states[0]]; }
     touch();
   }
   e.preventDefault();
@@ -361,18 +427,19 @@ document.addEventListener("keydown", (e) => {
 
 // --- CSV ---------------------------------------------------------------
 
-const HEADER = ["position", "split", "lines", "before", "after", "no_change", "columns", "unsure", "tip_change_score", "labelled_at"];
+// `lines` and `states` are `;`-separated; `states` has one entry per
+// segment, empty where unknown, so "2;;1" is rows, unknown, asymmetries.
+const HEADER = ["position", "split", "lines", "states", "no_change", "columns", "unsure", "tip_change_score", "labelled_at"];
 
 $("download").onclick = () => {
   if (!data) return;
   const rows = [HEADER.join(",")];
   for (const img of data.images) {
     const l = labels[img.position];
-    if (!l || (!isLabelled(l) && l.before === null && l.after === null && !l.columns && !l.unsure)) continue;
+    if (!l || (!isLabelled(l) && l.states.every((v) => v === null) && !l.columns && !l.unsure)) continue;
     rows.push([
-      img.position, img.split, l.lines.slice().sort((a, b) => a - b).join(";"),
-      l.before ?? "", l.after ?? "", l.no_change, l.columns, l.unsure,
-      img.scores[4], l.at ?? "",
+      img.position, img.split, l.lines.join(";"), l.states.map((v) => v ?? "").join(";"),
+      l.no_change, l.columns, l.unsure, img.scores[4], l.at ?? "",
     ].join(","));
   }
   const blob = new Blob([rows.join("\n") + "\n"], { type: "text/csv" });
@@ -383,23 +450,27 @@ $("download").onclick = () => {
   URL.revokeObjectURL(a.href);
 };
 
+// Reads this format and the first one, which had `before` and `after`.
 $("import").addEventListener("change", async (e) => {
   const f = e.target.files[0];
   if (!f || !data) return;
   const [head, ...rows] = (await f.text()).trim().split("\n");
   const cols = head.split(",");
   const at = (name) => cols.indexOf(name);
+  const cls = (v) => (v === undefined || v === "" ? null : Number(v));
   for (const row of rows) {
     const v = row.split(",");
-    labels[v[at("position")]] = {
-      lines: v[at("lines")] ? v[at("lines")].split(";").map(Number) : [],
-      before: v[at("before")] === "" ? null : Number(v[at("before")]),
-      after: v[at("after")] === "" ? null : Number(v[at("after")]),
+    const lines = v[at("lines")] ? v[at("lines")].split(";").map(Number) : [];
+    const l = {
+      lines,
       no_change: v[at("no_change")] === "true",
       columns: v[at("columns")] === "true",
       unsure: v[at("unsure")] === "true",
       at: v[at("labelled_at")] || null,
     };
+    if (at("states") >= 0) l.states = v[at("states")].split(";").map(cls);
+    else { l.before = cls(v[at("before")]); l.after = cls(v[at("after")]); }
+    labels[v[at("position")]] = upgrade(l);
   }
   save();
   render();

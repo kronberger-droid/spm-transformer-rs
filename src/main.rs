@@ -703,7 +703,7 @@ fn tip_change_eval(run_dir: &Path, data_path: &str, labels_path: &Path) -> Resul
     );
 
     let labels = realchange::parse(&std::fs::read_to_string(labels_path).with_context(|| format!("reading {}", labels_path.display()))?)?;
-    let (changes, baseline, counts) = realchange::select(&labels);
+    let (events, baseline, counts) = realchange::select(&labels);
     println!("{counts:?}");
 
     let device = Default::default();
@@ -728,20 +728,21 @@ fn tip_change_eval(run_dir: &Path, data_path: &str, labels_path: &Path) -> Resul
     let whole: Vec<splice::Pair> = (0..labels.len()).map(|i| splice::Pair { top: i, bottom: i, cut: 0 }).collect();
     let predictions = predict_lines(&model, &whole, |p| splice::assemble(&samples, p), SIDE, &device)?;
 
+    // The lines from each change on, on their own, where 32 of them fit.
     let fresh_lines = *splice::AFTER.last().unwrap();
-    let starts: Vec<splice::Pair> = changes
+    let with_room: Vec<usize> = (0..events.len()).filter(|&k| events[k].line + fresh_lines <= SIDE).collect();
+    let starts: Vec<splice::Pair> = with_room
         .iter()
-        .filter(|&&(_, line)| line + fresh_lines <= SIDE)
-        .map(|&(i, line)| splice::Pair { top: i, bottom: i, cut: line })
+        .map(|&k| splice::Pair { top: events[k].image, bottom: events[k].image, cut: events[k].line })
         .collect();
     let fresh_predictions = predict_lines(&model, &starts, |p| splice::fresh_start(&samples, p, fresh_lines), fresh_lines, &device)?;
-    let mut fresh: Vec<Option<Vec<usize>>> = vec![None; labels.len()];
-    for (pair, prediction) in starts.iter().zip(fresh_predictions) {
-        fresh[pair.top] = Some(prediction);
+    let mut fresh: Vec<Option<Vec<usize>>> = vec![None; events.len()];
+    for (&k, prediction) in with_room.iter().zip(fresh_predictions) {
+        fresh[k] = Some(prediction);
     }
 
-    let movement = realchange::movement(&changes, &baseline, &predictions);
-    let (class_change, same_class) = realchange::report(&labels, &changes, &predictions, &fresh, CLASS_NAMES.len());
+    let movement = realchange::movement(&labels, &events, &baseline, &predictions);
+    let (class_change, same_class) = realchange::report(&events, &predictions, &fresh, CLASS_NAMES.len());
 
     let show = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.3}"));
     println!(
@@ -752,7 +753,7 @@ fn tip_change_eval(run_dir: &Path, data_path: &str, labels_path: &Path) -> Resul
     );
     for (name, report) in [("class change", &class_change), ("same class", &same_class)] {
         let Some(r) = report else {
-            println!("{name}: no labelled changes with both states in lines 16 to 96");
+            println!("{name}: no labelled change with both states and 16 clean lines before, 32 after");
             continue;
         };
         println!("\n{name}: {} real changes", r.pairs);
