@@ -1,154 +1,67 @@
-# Progress Tracker
+# Progress
 
-Last updated: 2025-12-02
+What has been done, oldest first. Each step names the section of
+[RESEARCH.md](RESEARCH.md) that holds its numbers and the commit that
+landed it. Open work is in [TODOS.md](TODOS.md).
 
-## Current Phase: Baseline ViT Fixes
+## The first pipeline (to 2025-12)
 
-### Completed
+A bidirectional transformer with one token per scan line, six classes and
+plain accuracy, later with class weights, warmup, AdamW and early stopping.
+It reached 66 % validation accuracy, and a weight decay and dropout sweep did
+not move it (RESEARCH 3.5).
 
-#### Fix #1: Class Weights Implementation
-**Status**: Complete
-**Changes**:
-- Added `num_classes` and `class_weights` fields to `STMDataset` struct
-- Computed class weights once at data load time (inverse frequency)
-- Prints class distribution on load
-- Stored in model and passed to `CrossEntropyLoss`
-- Removed `use_class_weights` CLI flag (always enabled)
+That number did not measure the paper's task: six classes against four, plain
+accuracy against balanced accuracy and AUROC, a normalisation whose epsilon
+exceeded the signal, no flattening, and a split that put augmented copies on
+both sides (RESEARCH 1, 3.1 to 3.4).
 
-**Files Modified**:
-- `src/data.rs`: Added `compute_num_classes()` and `compute_weights()` helpers
-- `src/model.rs`: Added `class_weights: Option<Vec<f32>>` field, updated `init()` signature
-- `src/main.rs`: Pass weights from dataset to model
+## Rebuild to match Gordon 2020 (2026-11)
 
-**Expected Impact**: High - critical for handling 43.9% class imbalance
+The repair order of RESEARCH 3.7, one change per step, in `3cd0247`: metrics,
+a chunked split (`src/split.rs`), labels rebuilt from the published soft
+scores (`src/labels.rs`, `py/build_dataset.py`), per-line flattening and
+scaling (`src/preprocess.rs`), and the full-image CNN of the paper as control
+(`src/cnn.rs`).
 
----
+The CNN control on its first run: 0.934 mean AUROC and 0.785 balanced
+accuracy on test, against the paper's 0.963 and 0.856 on its own holdout
+(RESEARCH 3.8). Prediction files now carry each image's position (`b679be5`).
 
-#### Fix #2: Per-Scanline Normalization
-**Status**: Complete
-**Changes**:
-- Added `normalize_per_scanline()` method in `STMDataset`
-- Normalizes each scanline to mean=0, std=1
-- Applied once at data load time
-- Uses epsilon=1e-8 to prevent division by zero
+## Causal scan-line model (2026-11)
 
-**Files Modified**:
-- `src/data.rs`: Added normalization in `from_npz()`
+`CausalLineEncoder` (`src/sequential.rs`, `f4c2e2c`): a 1D convolutional
+tokenizer per line, an optional log amplitude per line, a causal mask and a
+loss on every line. It replaces the `vit-cnn-tokenizer` branch, whose mask
+was inverted and whose CLS read-out cannot work causally (RESEARCH 3.9).
 
-**Expected Impact**: High - stabilizes training, removes brightness variations
+Against the CNN, three seeds each (`slurm/compare.nu`): 0.926 against 0.932
+mean AUROC on whole test scans, 0.86 after 16 lines. The random start line
+matters most among its parts (RESEARCH 3.10). The test split has been scored
+by nineteen runs since; variants are chosen on validation.
 
----
+## Synthetic tip changes (2026-11)
 
-#### Fix #3: Learning Rate + Scheduling
-**Status**: Complete
-**Changes**:
-- Lowered base LR from 1e-3 to 1e-4 (10× reduction)
-- Added `LinearLrScheduler` with 5-epoch warmup
-- Warmup: 1e-6 → 1e-4 over first 5 epochs
-- Added `warmup_epochs` CLI arg (default: 5)
-- Fixed borrow checker issue (store `train_dataset_len` before move)
+`--splice-eval` scores a causal run on scans spliced from two images
+(`src/splice.rs`, `5f295fb`). Trained on whole scans, the model keeps the old
+class after a change: 0.21 balanced accuracy on the new class 32 lines after
+the cut (RESEARCH 3.11).
 
-**Files Modified**:
-- `src/main.rs`: Added LR scheduler setup, updated imports
+## Training on splices (2026-12)
 
-**Expected Impact**: High - prevents overshooting, enables fine-tuning
+`--splice-prob` splices training batches and labels every line
+(`76aaba4`, moved to the host in `337ed5d` after a Burn fusion panic on
+CUDA). On validation, p = 0.75 gives 0.66 of the new class 32 lines after the
+cut against 0.26 without splices, at a cost of 0.02 whole-scan AUROC
+(RESEARCH 3.12). Default from here: 0.75 when following a change matters,
+0.5 when whole-scan accuracy does.
 
----
+## Real tip changes (in progress)
 
-#### Fix #4: Number of Classes
-**Status**: Complete (via Fix #1)
-**Changes**:
-- Model now infers `num_classes` from dataset
-- No longer hardcoded to 6
-
-**Expected Impact**: Critical - correctness issue fixed
-
----
-
-### In Progress
-
-None - all critical fixes completed!
-
----
-
-#### Fix #5: Increase Transformer Layers
-**Status**: Complete
-**Changes**: Updated default from 4 to 6 layers in `src/main.rs`
-**Impact**: Medium - more model capacity
-
----
-
-### First Training Results
-
-**Validation Accuracy**: 66.5% (epoch 49)
-**Training Accuracy**: 83.2% (epoch 50)
-
-**Analysis**:
-- **Massive improvement**: 36% → 66.5% (+30 points!)
-- **Beats Python baseline**: 39% → 66.5% (+27 points!)
-- **Overfitting detected**: 17-point train/valid gap
-- **Validation loss increased** after epoch 27 (best: 1.237 @ epoch 27, latest: 1.444 @ epoch 50)
-
-**Conclusion**: All 5 fixes worked! Model is learning well but overfitting. Need regularization.
-
----
-
-### Next Steps
-
-**Phase 2a: Address Overfitting** (Target: 70-73% validation)
-1. Add weight decay to optimizer (0.01-0.05)
-2. Tune dropout (try 0.15, 0.2)
-3. Add early stopping (stop at epoch ~27-30)
-4. Add ReduceLROnPlateau after warmup
-
-**Phase 2b: If Still < 75%**
-5. Add online data augmentation
-6. Increase model capacity (d_model=512, layers=8)
-7. Longer training with early stopping
-
-**Phase 3: Sequential Transformer** (If ViT plateaus < 80%)
-- Implement causal masking
-- Add CNN tokenization per scanline
-- Target: 85%+ validation accuracy (match Gordon et al. 2020)
-
----
-
-## Future Work
-
-### Phase 2: Incremental Improvements (if ViT shows promise)
-- Add weight decay to Adam optimizer
-- Add gradient clipping
-- Implement early stopping
-- Add data augmentation during training
-
-### Phase 3: Sequential Transformer Architecture (if ViT plateaus)
-See `ARCHITECTURE.md` for detailed plan.
-
----
-
-## Experiments Log
-
-See `EXPERIMENTS.md` for detailed results.
-
-### Baseline (Before Fixes)
-- **Rust ViT**: 36% accuracy, 1.60 loss (epoch 50)
-- **Python ViT**: 39% accuracy, 0.66 AUROC (epoch 39)
-
-### With All 5 Fixes
-- **Run 1**: 66.5% validation accuracy (epoch 49), 83.2% train accuracy
-- **Improvement**: +30 points over baseline, +27 points over Python
-- **Issue**: Overfitting (17-point gap)
-
----
-
-## Known Issues
-
-None currently blocking.
-
----
-
-## Notes
-
-- Removed `TrainingConfig` struct (unused, warnings only)
-- `is_empty()` method unused (warnings only)
-- All critical paths compile and pass `cargo check`
+`--export-tip-changes` writes the tip-change images of the valid and test
+chunks, one per scene (`src/tipchange.rs`, `20303a8`).
+`tools/label-tip-changes.html` records where each change happens and the
+state of each segment, several changes per image (`ac8eda8`).
+`--tip-change-eval` scores a causal run on those labels with the splice
+report, plus how often the prediction moves near a change and away from one
+(`src/realchange.rs`, `6e04782`). No results yet; they go to RESEARCH 3.13.

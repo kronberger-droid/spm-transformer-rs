@@ -1,63 +1,44 @@
-# Instructions for Claude Code
+# Instructions for coding assistants
 
-This project uses structured documentation in the `docs/` folder. **Always read this folder first** when starting a new session.
+Read [RESEARCH.md](RESEARCH.md) first, then [ARCHITECTURE.md](ARCHITECTURE.md)
+for the code and [TODOS.md](TODOS.md) for what is open. [README.md](README.md)
+lists the rest.
 
-## Quick Start
+## The project in brief
 
-1. **Read `docs/README.md`** - Project overview and current status
-2. **Read `docs/TODOS.md`** - Active tasks and priorities
-3. **Read `docs/PROGRESS.md`** - What's been completed
-4. **Read `docs/EXPERIMENTS.md`** - Training results and analysis
+Line-wise tip-state classification from STM scan lines, four classes, on the
+H:Si(100) data of Gordon 2020. The causal scan-line transformer
+(`--model sequential`, `src/sequential.rs`) is the model carried forward:
+level with the paper's CNN on whole scans, and with `--splice-prob` it
+follows a tip change inside a scan (RESEARCH 3.12). The current work scores it
+on hand-labelled real tip changes (`--tip-change-eval`).
 
-## Current Context (Last updated: 2025-12-03)
+## Rules
 
-**Project**: STM tip state classification using deep learning
-**Goal**: 96% AUROC, 85% balanced accuracy (Gordon et al. 2020)
+- Numbers come from RESEARCH.md, from a run's output, or from the code. Do
+  not estimate a result and do not carry one over from an older doc.
+- Choose between variants on the validation split. The test split has been
+  scored by many runs already; `--splice-split valid` exists for this reason.
+- Compare a model against the CNN control on the same split
+  (`--split-seed 42`, `--split-chunk 64`), over several seeds.
+- Cite only literature already in RESEARCH.md section 6.
+- The dataset `hsi100.npz` lives on the cluster under `/share/rusty-tip/data`,
+  not in the repo. Locally, check what compiles and what the tests cover;
+  training runs go through `slurm/`.
+- `slurm/train.nu`, `slurm/sweep.nu` and `src/bin/analyze.rs` are from the
+  first pipeline and do not work with the current one. Use `control.nu`,
+  `compare.nu`, `splice_train.nu` and the `summarize*.nu` scripts as models.
+- On CUDA, Burn 0.19's fusion panicked at random on `select` and `cat` inside
+  the training step; the splice is done on the host for that reason (see
+  `Augment::apply` in `src/main.rs`).
 
-**Current Phase**: Phase 2 - Address Overfitting
-**Current Status**:
-- Phase 1 complete: 66.5% validation (was 36% baseline)
-- Overfitting detected: Train 83%, Valid 66% (17-point gap)
-- Architecture: ViT (Vision Transformer, global attention)
+## Checks
 
-**Next Priority**: Add weight decay to reduce overfitting
+```sh
+cargo build --release
+cargo test
+cargo clippy
+```
 
-## Important Files
-
-**Source Code**:
-- `src/model.rs` - ScanLineEncoder (ViT architecture)
-- `src/data.rs` - Dataset with class weights & normalization
-- `src/main.rs` - Training loop with LR scheduler
-
-**Training**:
-- `slurm/build.nu` - Build binary with CUDA
-- `slurm/train.nu` - Training job script
-- Use `cargo run --bin analyze` to analyze checkpoints
-
-**Documentation**:
-- All `docs/*.md` files contain project knowledge
-- Update these files as progress is made
-
-## Key Decisions & Context
-
-1. **Architecture**: Currently ViT (no causal masking). Sequential transformer with causal masking planned for Phase 3 if ViT plateaus <80%.
-
-2. **5 Critical Fixes Applied** (Phase 1):
-   - Class weights for 43.9% imbalance
-   - Per-scanline normalization (mean=0, std=1)
-   - LR 1e-4 with 5-epoch warmup
-   - Auto-detect 4 classes (not hardcoded 6)
-   - 6 transformer layers (was 4)
-
-3. **Overfitting Pattern**: Validation loss best at epoch 27 (1.237), then degraded to 1.444 by epoch 50. Early stopping would help.
-
-4. **Build Workflow**:
-   - Build once: `sbatch slurm/build.nu`
-   - Train many: `sbatch slurm/train.nu`
-
-## Reminders
-
-- **Always check `docs/` first** when resuming work
-- Update documentation as you make progress
-- Results in this project are stored in SLURM logs and checkpoints
-- Architecture is still ViT (not sequential yet)
+Build with `--features cuda` for the GPU backend; without it the binary
+runs on NdArray.

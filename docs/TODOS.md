@@ -1,151 +1,49 @@
-# Active TODOs
+# Open work
 
-Last updated: 2025-12-03
+What is done is in [PROGRESS.md](PROGRESS.md); the reasoning behind each
+item is in [RESEARCH.md](RESEARCH.md).
 
-## Phase 1: Baseline ViT COMPLETE!
+## Real tip changes (RESEARCH 3.13)
 
-### Completed
-- [x] Fix #1: Class weights implementation
-- [x] Fix #2: Per-scanline normalization
-- [x] Fix #3: Learning rate + warmup scheduler
-- [x] Fix #4: Number of classes (inferred from data)
-- [x] Fix #5: Increase layers to 6
-- [x] Test training run with all fixes
-- [x] Documentation restructure (docs/ folder)
-- [x] Create separate build.nu script
-- [x] Remove unused training.rs file
+- [ ] Finish labelling the export in `tools/label-tip-changes.html` and put
+      the CSV at `/share/rusty-tip/data/tip_change_labels.csv`.
+- [ ] Score the splice runs on it: `slurm/tipchange_eval.nu` with
+      `JOB_DIRS="splice_1253040 splice_1253115"`, then
+      `nu slurm/summarize_tipchange.nu` over the same directories.
+- [ ] Write the result up as RESEARCH 3.13, with how many changes had both
+      states and enough clean lines to enter the splice report.
 
-**Result**: 66.5% validation accuracy (vs 36% baseline) - SUCCESS!
+## Splice training
 
----
+- [ ] Run p = 1; the gain had not saturated at 0.75 (RESEARCH 3.12).
+- [ ] Add the spread over seeds to `slurm/summarize_splice.nu`. The
+      difference between p = 0.5 and 0.75 is of the size three seeds can
+      mislead about.
 
-## Phase 2: Address Overfitting (CURRENT PRIORITY)
+## Cleanup
 
-**Problem**: Train 83%, Valid 66% (17-point gap)
-**Goal**: 70-73% validation accuracy
+- [ ] `slurm/train.nu` and `slurm/sweep.nu` still point at
+      `processed_data.npz` and the settings of the first pipeline. Remove
+      them or rewrite them on the pattern of `control.nu`.
+- [ ] `src/bin/analyze.rs` reads the `train/epoch-N` directories of Burn's
+      `Learner`, which the training loop no longer writes. The
+      `summarize*.nu` scripts cover what it did; remove it or port it to
+      `metrics.csv` and `results.json`.
 
-### Immediate Actions (Priority Order)
+## Directions after that
 
-1. **Add Weight Decay** HIGHEST PRIORITY
-   - [ ] Modify `AdamConfig` in main.rs to use `.with_weight_decay(0.01)`
-   - [ ] Test with 0.01, then try 0.05 if needed
-   - **Effort**: 5 minutes
-   - **Expected**: +2-3% validation, reduce overfitting
+From RESEARCH 4.3, most of them needing data other than this file:
 
-2. **Tune Dropout**
-   - [ ] Test with `--dropout 0.15`
-   - [ ] Test with `--dropout 0.2`
-   - **Effort**: 2 minutes (CLI arg only)
-   - **Expected**: +1-2% validation
-
-3. **Add Early Stopping**
-   - [ ] Research Burn's early stopping support
-   - [ ] Implement custom callback if needed
-   - [ ] Stop when validation loss doesn't improve for 5-10 epochs
-   - **Effort**: 30-60 minutes
-   - **Expected**: Saves compute, stops at optimal point (~epoch 27-30)
-
-4. **Add ReduceLROnPlateau**
-   - [ ] Compose with LinearLrScheduler (after warmup)
-   - [ ] Reduce LR by 0.5 when valid loss plateaus
-   - **Effort**: 20 minutes
-   - **Expected**: Better fine-tuning in later epochs
-
----
-
-## Phase 2: Incremental Improvements (If ViT showms promise)
-
-### Training Improvements
-- [ ] Add weight decay to AdamW (e.g., 0.05)
-- [ ] Add gradient clipping (max_norm=1.0)
-- [ ] Implement early stopping
-- [ ] Add ReduceLROnPlateau after warmup
-
-### Data Improvements
-- [ ] Add online data augmentation
-  - Horizontal flip
-  - Gaussian noise
-  - Line dropout
-- [ ] Verify dataset quality
-- [ ] Check for data leakage between splits
-
-### Model Improvements
-- [ ] Experiment with different d_model (128, 256, 512)
-- [ ] Try different num_heads (4, 8, 16)
-- [ ] Test different dropout rates (0.05, 0.1, 0.2)
-
----
-
-## Phase 3: Sequential Transformer Architecture (If ViT plateaus)
-
-**See `ARCHITECTURE.md` for detailed plan**
-
-### Core Changes
-- [ ] Implement 1D CNN tokenizer
-  - Per-scanline feature extraction
-  - 3-5 conv layers
-  - Kernel sizes: 3, 5, 7
-- [ ] Add causal attention mask
-  - Modify TransformerEncoder to support masking
-  - Ensure position i only attends to j ≤ i
-- [ ] Replace learned positional embeddings with sinusoidal
-  - Fixed, non-learned encoding
-  - Better for variable-length sequences
-- [ ] Test progressive prediction
-  - Per-token classification
-  - Early stopping when confident
-
-### Experimentation
-- [ ] Window size ablation (W = 10, 20, 30, 40, 128)
-- [ ] CNN depth ablation (3 vs 5 layers)
-- [ ] Attention pattern visualization
-- [ ] Compare to LRCN baseline
-
----
-
-## Infrastructure TODOs
-
-### Code Quality
-- [x] Remove unused `TrainingConfig` struct
-- [x] Add `#[allow(dead_code)]` for `is_empty()` or remove it
-- [ ] Add more logging/debugging output
-- [ ] Add unit tests for data loading
-- [ ] Add unit tests for model forward pass
-
-### Documentation
-- [ ] Add inline code comments for complex sections
-
-### Tooling
-- [ ] Add training visualization script (plot loss/accuracy)
-- [ ] Add checkpoint analysis script (compare runs)
-- [ ] Add attention visualization tool (for sequential transformer)
-- [ ] Add inference script for single images
-
----
-
-## Blockers & Questions
-
-### Current Blockers
-None - all critical path items are unblocked.
-
-### Open Questions
-1. **Should we add weight decay now or later?**
-   - Recommendation: Add after seeing baseline results
-
-2. **What batch size for cluster training?**
-   - Current: 32 (matches Python)
-   - Consider: 64 or 128 if GPU memory allows
-
-4. **Should we implement ReduceLROnPlateau now?**
-   - Current: Linear warmup only
-   - Recommendation: Add if baseline shows promise
-
----
-
-## Nice-to-Have (Low Priority)
-
-- [ ] Add mixed precision training (FP16)
-- [ ] Add distributed training support
-- [ ] Add model export to ONNX
-- [ ] Add real-time inference demo
-- [ ] Add web UI for model inspection
+- [ ] Tip-change detection as its own signal, to reset the history
+      (direction 3), compared against what splice training already gives.
+- [ ] Per-line physical inputs beyond the log amplitude: Fourier amplitude,
+      correlation with the previous line, forward/backward residual
+      (direction 1).
+- [ ] A causal temporal convolution as the cheap comparison for the
+      transformer (direction 2).
+- [ ] Synthetic lattices with a tip model and a switch of apex mid-scan
+      (direction 4).
+- [ ] Evaluation by held-out surface, which any claim of surface
+      independence needs (direction 7). One surface so far.
+- [ ] Labels that describe the tip rather than the surface's appearance
+      (RESEARCH 4.2).

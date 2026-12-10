@@ -1,115 +1,105 @@
-# STM Tip State Classification
+# spm-transformer
 
-Rust implementation of a deep learning model for classifying STM (Scanning Tunneling Microscopy) tip states from scan line images.
+Tip-state classification from STM scan lines, in Rust with
+[Burn](https://burn.dev). The goal is a model that reads a scan line by line
+and says, after every line, which of four tip states the image shows:
+individual atoms, asymmetries/dimers, rows, or defects. When the tip changes
+inside a scan, the prediction should follow.
 
-> **For AI Assistants**: See [`docs/INSTRUCTIONS.md`](docs/INSTRUCTIONS.md) for project context and current status.
+The data and the baseline come from Gordon et al. 2020, "Embedding human
+heuristics in machine learning for probe microscopy"
+(doi:10.1088/2632-2153/ab42ec), on their H:Si(100) dataset.
 
-## Goal
+## Where it stands
 
-Replicate the performance of **Gordon et al. 2020** ("Embedding Human Heuristics in Machine Learning for Probe Microscopy"):
-- **Target AUROC**: 0.960
-- **Target Balanced Accuracy**: 0.847
+- The pipeline follows Gordon 2020: four classes, single-state images only,
+  a split that keeps augmented copies together, per-line flattening, and
+  balanced accuracy and class-mean AUROC as metrics. Their full-image CNN is
+  the control.
+- The causal scan-line transformer (`--model sequential`) is level with that
+  CNN on whole scans, about 0.93 mean AUROC on the test split, and usable
+  early: 0.86 AUROC after 16 of 128 lines.
+- Trained on spliced scans (`--splice-prob`), it follows a change of class
+  inside a scan; where it switches, it takes two to three lines.
+- In progress: scoring it on real tip changes, labelled by hand.
 
-## Quick Start
+[`docs/RESEARCH.md`](docs/RESEARCH.md) has every result with its job, seeds
+and caveats.
 
-```bash
-# Build
-cargo build --release
+## Build and run
 
-# Train (local)
-cargo run --release -- --data-path data/processed_data.npz --num-epochs 10
-
-# Train (cluster with CUDA)
+```sh
+nix develop            # toolchain from flake.nix
+cargo build --release  # NdArray backend, CPU
 cargo build --release --features cuda
-sbatch slurm/train.nu
-
-# Analyze results
-cargo run --release --bin analyze -- --checkpoints-path checkpoints/[run_id]/
 ```
 
-## Project Structure
+The binary `spm-transformer` reads `data/hsi100.npz` by default
+(`--data-path`). That file is built from the published dataset with
+`py/build_dataset.py` and lives on the cluster, not in the repo. Every option
+can also be set through an environment variable of the same name in capitals
+(`MODEL`, `SPLICE_PROB`, ...); `spm-transformer --help` lists them.
+
+```sh
+# Train. --model is cnn (default), transformer or sequential.
+spm-transformer --model sequential --splice-prob 0.75 --amplitude true \
+  --flip true --noise-std 0.1 --learning-rate 3e-4 --warmup-epochs 3
+
+# Score a trained causal run on spliced scans. Choose variants on valid.
+spm-transformer --splice-eval <run dir> --splice-split valid
+
+# Export the real tip changes of valid and test for hand labelling.
+spm-transformer --export-tip-changes tip_changes_export.json
+
+# Score a trained causal run on the hand labels.
+spm-transformer --tip-change-eval <run dir> --tip-labels tip_change_labels.csv
+```
+
+A run writes its directory under `--checkpoint-base-dir`: `config.json`, the
+model, `metrics.csv`, `results.json` and the predictions per split. The two
+evaluation modes accept only `sequential` runs.
+
+Labelling happens in `tools/label-tip-changes.html`, a single page that opens
+the export in a browser and downloads the labels as CSV.
+
+## Cluster
+
+The jobs in `slurm/` are Nushell scripts for sbatch. They build inside the
+apptainer image and take the checkout from `CODE_DIR`.
+
+| Script | Does |
+| --- | --- |
+| `build.nu` | build the CUDA binary |
+| `control.nu` | build and train one run |
+| `compare.nu` | CNN against causal model, six variants, three seeds |
+| `splice_train.nu` | causal model at four splice probabilities, scored on spliced valid scans |
+| `export_tip_changes.nu` | write the tip-change export |
+| `tipchange_eval.nu` | score every run of the given jobs on the hand labels |
+| `summarize.nu`, `summarize_splice.nu`, `summarize_tipchange.nu` | tables over seeds, run locally with `nu` |
+
+`train.nu`, `sweep.nu` and `src/bin/analyze.rs` belong to the pipeline before
+the rebuild and do not run against the current one.
+
+## Layout
 
 ```
-.
-├── src/
-│   ├── main.rs          # Training entry point
-│   ├── model.rs         # ScanLineEncoder (ViT) architecture
-│   ├── data.rs          # Dataset loading and preprocessing
-│   └── training.rs      # Training configuration
-├── docs/                # Project documentation
-│   ├── README.md        # Documentation overview
-│   ├── PROGRESS.md      # Current status and completed work
-│   ├── ARCHITECTURE.md  # Pipeline and model diagrams
-│   ├── EXPERIMENTS.md   # Training experiment logs
-│   ├── TODOS.md         # Active tasks and blockers
-│   └── REFERENCE.md     # Target paper and benchmarks
-├── checkpoints/         # Training checkpoints
-├── data/               # Dataset (NPZ format)
-└── slurm/              # Cluster job scripts
+src/main.rs        CLI, training loop, the evaluation modes
+src/data.rs        load, label filter, split, preprocessing, batching
+src/labels.rs      soft scores to four classes, class weights
+src/split.rs       chunked train/valid/test split
+src/preprocess.rs  line flattening, unit variance, log amplitudes
+src/cnn.rs         ImageCnn, the Gordon 2020 control
+src/model.rs       Scans, Classifier, ScanLineEncoder (bidirectional)
+src/sequential.rs  CausalLineEncoder
+src/metrics.rs     balanced accuracy, AUROC, confusion
+src/splice.rs      synthetic tip changes and their report
+src/tipchange.rs   export of real tip changes
+src/realchange.rs  scoring on hand-labelled tip changes
+py/                dataset build and the checks behind RESEARCH.md
+tools/             tip-change labelling page
+slurm/             cluster jobs
+docs/              notes, see docs/README.md
 ```
 
-## Documentation
-
-**See `docs/` folder for detailed documentation:**
-
-- **[docs/README.md](docs/README.md)** - Start here for project overview
-- **[docs/PROGRESS.md](docs/PROGRESS.md)** - Current status and completed fixes
-- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** - Pipeline and model diagrams
-- **[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)** - Experiment logs and results
-- **[docs/TODOS.md](docs/TODOS.md)** - Active tasks and next steps
-- **[docs/REFERENCE.md](docs/REFERENCE.md)** - Target paper details
-
-## Current Status
-
-**Phase**: Address Overfitting (Phase 2)
-
-**Phase 1 Results**:
-- **Validation**: 66.5% accuracy (was 36% baseline) - **+30 points!**
-- **Training**: 83.2% accuracy
-- **Achievement**: Beats Python ViT by 27 points!
-- **Issue**: Overfitting (17-point train/valid gap)
-
-**Phase 2 Goals**:
-- Add weight decay to reduce overfitting
-- Tune dropout (0.15, 0.2)
-- Implement early stopping
-- Target: 70-73% validation accuracy
-
-**Latest Results** (2025-12-03): See `docs/EXPERIMENTS.md` for full details
-
-## Model Architecture
-
-**Current**: Vision Transformer (ViT)
-- Scanline-as-token approach (128 scanlines → 128 tokens)
-- 6 transformer encoder layers
-- 8 attention heads, 256 embedding dims
-- Class weights, per-scanline normalization
-- Linear LR warmup (5 epochs)
-
-**Planned**: Sequential Encoder-Only Transformer (see `docs/ARCHITECTURE.md`)
-
-## Dataset
-
-- **Format**: 128×128 STM images (128 scanlines × 128 pixels/line)
-- **Classes**: 4 tip states
-  1. Individual atoms (8.79%)
-  2. Asymmetries/Dimers (43.90%) ← majority
-  3. Rows (16.91%)
-  4. Defects (30.39%)
-- **Class weights**: [2.845, 0.569, 1.478, 0.823]
-
-## Requirements
-
-- Rust 1.70+
-- Burn ML framework
-- CUDA (optional, for GPU training)
-
-See `flake.nix` for complete development environment.
-
-## License
-
-[Add license here]
-
-## References
-
-Gordon, O. M., et al. (2020). "Embedding Human Heuristics in Machine Learning for Probe Microscopy." *[Journal]*. AUROC: 0.960, Balanced Accuracy: 0.847.
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) draws the pipeline and the
+causal model; [`docs/README.md`](docs/README.md) lists the other notes.

@@ -1,31 +1,17 @@
-# Project Documentation
+# Notes
 
-This folder contains project documentation, progress tracking, and planning documents.
+Start with `RESEARCH.md`; it is the record of what was measured and why.
 
-## Files
+| File | Holds |
+| --- | --- |
+| [`RESEARCH.md`](RESEARCH.md) | what went wrong with the first reproduction, every result since, with jobs, seeds and caveats, and the directions ahead |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | diagrams of the pipeline and the causal model as the code stands |
+| [`PROGRESS.md`](PROGRESS.md) | what has been done, in order, with the section that records it |
+| [`TODOS.md`](TODOS.md) | what is open |
+| [`INSTRUCTIONS.md`](INSTRUCTIONS.md) | working rules for coding assistants |
+| [`REFERENCE.md`](REFERENCE.md) | the benchmarks of Gordon 2020, the classes and the data, in one place |
+| [`EXPERIMENTS.md`](EXPERIMENTS.md) | the experiment log |
+| [`ORIGINAL_ANALYSIS.md`](ORIGINAL_ANALYSIS.md) | the analysis and plan from before the pipeline was rebuilt |
 
-- **`PROGRESS.md`** - Current status, completed work, and what's next
-- **`ARCHITECTURE.md`** - Pipeline and model diagrams (Mermaid)
-- **`EXPERIMENTS.md`** - Training experiments and results
-- **`TODOS.md`** - Active task list and blockers
-- **`REFERENCE.md`** - Target paper details and benchmark metrics
-
-## Quick Status
-
-**Goal**: Replicate Gordon et al. 2020 performance (96.0% AUROC, 84.7% balanced accuracy)
-
-**Phase 1: Critical Fixes** COMPLETE
-- All 5 fixes implemented and tested
-- **Result**: 66.5% validation accuracy (was 36% baseline)
-- **+30 percentage points improvement!**
-- Beats Python ViT by 27 points (66.5% vs 39%)
-
-**Phase 2: Address Overfitting** CURRENT
-- **Problem**: Train 83%, Valid 66% (17-point gap)
-- **Next**: Add weight decay, tune dropout, early stopping
-- **Target**: 70-73% validation accuracy
-
-**Latest Results** (2025-12-03):
-- Validation: 66.5% accuracy, 1.24 loss (best @ epoch 27)
-- Training: 83.2% accuracy, 0.36 loss (epoch 50)
-- Overfitting after epoch 27 → need regularization
+Numbers in any of these come from `RESEARCH.md` or from the code. Where two
+files disagree, `RESEARCH.md` and the code win.
