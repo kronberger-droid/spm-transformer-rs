@@ -20,7 +20,8 @@ def main [
   --valid # read splice_valid.json and print the full-scan validation scores too
 ] {
   let name = if $valid { "splice_valid.json" } else { "splice.json" }
-  let runs = ($dirs | each {|dir| glob $"($dir)/*/*/($name)" } | flatten | each {|file|
+  # `path expand` drops a trailing slash, which glob would reject as `//`.
+  let runs = ($dirs | each {|dir| glob $"($dir | path expand)/*/*/($name)" } | flatten | each {|file|
     {
       variant: ($file | path dirname | path dirname | path basename | str replace --regex '_seed\d+$' '')
       splice: (open $file)
