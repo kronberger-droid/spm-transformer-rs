@@ -5,6 +5,12 @@ The state of branch `worktree-splice-training` at `ac8eda8`. One binary,
 default), splice evaluation, tip-change evaluation and the tip-change export.
 The Nushell scripts in `slurm/` start these modes on the cluster.
 
+![Overview: a scan is cut into lines, each line becomes a token, a causal
+transformer gives a class after every line](../figures/architecture.svg)
+
+The overview is drawn in `figures/architecture.typ`; rebuild the SVG and PDF
+with `typst compile figures/architecture.typ figures/architecture.svg`.
+
 ## Pipeline
 
 ```mermaid
