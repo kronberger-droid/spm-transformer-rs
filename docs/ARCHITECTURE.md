@@ -88,7 +88,7 @@ under Burn 0.19's fusion on CUDA.
 `src/sequential.rs`, defaults from `sequential_config` in `src/main.rs`.
 
 ```mermaid
-flowchart LR
+flowchart TB
     IN["Scans.lines<br/>[B, L, 128]"] --> R1["reshape<br/>[B*L, 1, 128]"]
     subgraph TOK["tokenize: each line on its own"]
         R1 --> C1["Conv1d 1 to 32, k7 s2<br/>ReLU, 64 px"]
@@ -98,7 +98,8 @@ flowchart LR
         P --> PR["Linear 128*8 to d_model<br/>[B, L, d]"]
     end
     AMP["Scans.amplitudes<br/>[B, L]"] -->|"--amplitude"| AL["Linear 1 to d"]
-    PR --> ADD(("+"))
+    C3 ~~~ AMP
+    PR --> ADD["add"]
     AL --> ADD
     ADD --> PE["sinusoidal position<br/>= lines seen so far"]
     PE --> DO["Dropout"]
