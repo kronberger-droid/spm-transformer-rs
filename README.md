@@ -96,7 +96,7 @@ py/                dataset build and the checks behind RESEARCH.md
 tools/             tip-change labelling page
 slurm/             cluster jobs
 docs/              notes, see docs/README.md
-figures/           overview figure (Typst)
+figures/           overview and model internals (Typst, model.pdf)
 AGENTS.md          rules for coding assistants (CLAUDE.md imports it)
 ```
 

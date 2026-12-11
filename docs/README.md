@@ -9,7 +9,7 @@ Start with `RESEARCH.md`; it is the record of what was measured and why.
 | [`PROGRESS.md`](PROGRESS.md) | what has been done, in order, with the section that records it |
 | [`TODOS.md`](TODOS.md) | what is open |
 | [`../AGENTS.md`](../AGENTS.md) | working rules for coding assistants |
-| [`../figures/`](../figures/) | the overview figure, Typst source with SVG and PDF |
+| [`../figures/`](../figures/) | the overview and the model internals, Typst sources; `model.pdf` holds both |
 
 Numbers in any of these come from `RESEARCH.md` or from the code. Where two
 files disagree, `RESEARCH.md` and the code win.

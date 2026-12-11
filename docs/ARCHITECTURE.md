@@ -8,8 +8,11 @@ The Nushell scripts in `slurm/` start these modes on the cluster.
 ![Overview: a scan is cut into lines, each line becomes a token, a causal
 transformer gives a class after every line](../figures/architecture.svg)
 
-The overview is drawn in `figures/architecture.typ`; rebuild the SVG and PDF
-with `typst compile figures/architecture.typ figures/architecture.svg`.
+The overview is drawn in `figures/architecture.typ`, the layers with their
+shapes and parameter counts in `figures/internals.typ`; both share
+`figures/style.typ`. `figures/model.pdf` holds the two pages. Rebuild with
+`typst compile figures/architecture.typ figures/architecture.svg` and
+`typst compile figures/model.typ`.
 
 ## Pipeline
 
