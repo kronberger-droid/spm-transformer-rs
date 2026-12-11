@@ -85,8 +85,8 @@
   node((0, 11), layer(model-c, refs: [Hendrycks 2016])[Feed-forward][Linear 128 → 512, GELU, Linear 512 → 128; per line]),
   node((0, 12), add),
 
-  edge((0, 6.8), (-0.6, 6.8), (-0.6, 9), (0, 9), "-|>", stroke: res),
-  edge((0, 9.5), (-0.6, 9.5), (-0.6, 12), (0, 12), "-|>", stroke: res),
+  edge((0, 6.8), (-0.555, 6.8), (-0.555, 9), (0, 9), "-|>", stroke: res),
+  edge((0, 9.5), (-0.555, 9.5), (-0.555, 12), (0, 12), "-|>", stroke: res),
 
   node((1, 8), grid(columns: (auto, auto), gutter: 6pt, align: horizon, mask(), note(width: 42mm)[Causal mask: row _i_ may look at columns 0 … _i_. A prediction never uses a line that is not scanned yet.])),
   node((1, 10.5), note[Dashed: residual connections #ref-tag[He 2016], which carry each line's token past the block.]),
