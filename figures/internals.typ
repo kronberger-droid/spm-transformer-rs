@@ -42,13 +42,13 @@
 #v(4pt)
 
 #diagram(
-  spacing: (8mm, 8mm),
+  spacing: (12mm, 8mm),
   edge-stroke: 0.8pt,
   mark-scale: 80%,
 
   // The two stages, drawn first so they sit behind the layers.
-  node(enclose: ((0, 1), (0, 5)), fill: model-c.lighten(95%), stroke: (paint: model-c.lighten(50%), dash: "dotted"), inset: 6pt, corner-radius: 6pt, snap: false),
-  node(enclose: ((0, 7), (0, 12)), fill: model-c.lighten(95%), stroke: (paint: model-c.lighten(50%), dash: "dotted"), inset: 6pt, corner-radius: 6pt, snap: false),
+  node(enclose: ((0, 1), (0, 5)), fill: model-c.lighten(95%), stroke: (paint: model-c.lighten(50%), dash: "dotted"), inset: 18pt, corner-radius: 6pt, snap: false),
+  node(enclose: ((0, 7), (0, 12)), fill: model-c.lighten(95%), stroke: (paint: model-c.lighten(50%), dash: "dotted"), inset: 18pt, corner-radius: 6pt, snap: false),
 
   node((-1, 3), group(model-c)[Line tokenizer][each line on its own: lines never see each other here, all _L_ lines run in parallel. A convolutional front end, as in #ref-tag[Baevski 2020; Xiao 2021], not the image patches of #ref-tag[Dosovitskiy 2021]]),
   node((-1, 9.5), group(model-c)[3 × transformer layer][pre-norm #ref-tag[Xiong 2020]; the only place where lines meet. The shape stays _L_ × 128 throughout]),
