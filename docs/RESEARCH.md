@@ -45,13 +45,13 @@ something. The useful ideas are in section 4.
 
 All from Gordon 2020 [read] unless marked.
 
-| Model (H:Si(100), 648 holdout images) | Classes | Mean AUROC | Balanced acc. |
-|---|---|---|---|
-| Full-image CNN | 4 | 0.963 | 0.856 |
-| CNN + LSTM, window W = 20, at full scan | 4 | 0.960 | 0.847 |
-| W = 20 with cumulative averaging, no LSTM | 4 | 0.880 | 0.620 |
-| Single scan line, 1D CNN, no averaging | 2 | 0.853 | 0.780 |
-| Full-image CNN | 2 | 0.973 | not given |
+| Model (H:Si(100), 648 holdout images)     | Classes | Mean AUROC | Balanced acc. |
+| ----------------------------------------- | ------- | ---------- | ------------- |
+| Full-image CNN                            | 4       | 0.963      | 0.856         |
+| CNN + LSTM, window W = 20, at full scan   | 4       | 0.960      | 0.847         |
+| W = 20 with cumulative averaging, no LSTM | 4       | 0.880      | 0.620         |
+| Single scan line, 1D CNN, no averaging    | 2       | 0.853      | 0.780         |
+| Full-image CNN                            | 2       | 0.973      | not given     |
 
 Points that matter for comparing against it:
 
