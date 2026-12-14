@@ -5,3 +5,4 @@ data
 checkpoints/
 __pycache__
 .claude/
+.obsidian/workspace.json
