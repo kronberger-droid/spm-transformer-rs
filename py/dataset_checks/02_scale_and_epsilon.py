@@ -1,4 +1,5 @@
-"""Second pass: physical scale, effect of the Rust epsilon, sibling groups, split leakage."""
+"""Second pass: physical scale, sibling groups, split leakage, and the effect
+of the 1e-8 epsilon the first pipeline added (src/preprocess.rs has none)."""
 import sys
 import numpy as np
 

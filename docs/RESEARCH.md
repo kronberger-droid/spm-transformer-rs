@@ -12,13 +12,17 @@ How far each claim was checked:
 - **[measured]** Measured on `processed_data.npz` (SHA-256 `9c56e4c9…adbf`,
   identical on the cluster and in the old LFS history of the scratch repo) or
   taken from the cluster training logs. The scripts are in
-  `py/dataset_checks/`; they need numpy and matplotlib.
+  `py/dataset_checks/`; they need numpy and matplotlib, the cross-check
+  (05) also scikit-learn.
 - **[agent]** Measured by a research agent on the authors' published `.mat`
   file or quoted by it from a paper's source. Not rechecked by me.
 - **[abstract]** Known from the abstract only. Treat as a pointer, not as a
   checked result.
 
 ## 1. Short version
+
+This section and 3.1 to 3.7 describe the first pipeline, before the rebuild
+in `3cd0247`. The results on the rebuilt one start at 3.8.
 
 The 66 % was never a measurement of the paper's task, so there is no
 reproduction gap to explain yet. Five things differ at once, and the
@@ -85,10 +89,10 @@ Points that matter for comparing against it:
 
 ### 3.1 Verified differences
 
-| | Paper | This repo |
+| | Paper | This repo before `3cd0247` |
 |---|---|---|
 | Classes | 4 | **6** [measured: all 14 cluster logs print "Using 6 classes"] |
-| Metric | balanced accuracy, mean AUROC | plain accuracy only (`src/bin/analyze.rs`) |
+| Metric | balanced accuracy, mean AUROC | plain accuracy only (`src/bin/analyze.rs`, since removed) |
 | Test set | 648 unaugmented, filtered, never released [agent] | random 15 % of the augmented file |
 | Labels | single-state images only | argmax over soft scores |
 | Flattening | yes | none |
@@ -152,8 +156,8 @@ would give, but no run used it; the runs used
 
 ### 3.3 The normalisation bug
 
-`normalize_per_scanline` in `src/data.rs` computes
-`(x - mean) / (std + 1e-8)`. The data is in raw units of about 1e-9
+`normalize_per_scanline` in `src/data.rs`, since replaced by `flatten_line` in
+`src/preprocess.rs`, computed `(x - mean) / (std + 1e-8)`. The data is in raw units of about 1e-9
 [measured]:
 
 | Per-row std, quantile | 1 % | 10 % | 50 % | 90 % | 99 % |
@@ -164,8 +168,7 @@ would give, but no run used it; the runs used
 The median line reaches the model with a standard deviation of 0.21 instead
 of 1, and 15 % of lines arrive below 0.1. My expectation, not tested, is that
 this hurts most on flat terraces with small corrugation, where the lattice is
-the only signal. Use an epsilon relative to the data (or rescale to
-nanometres first).
+the only signal. `flatten_line` avoids the problem by not adding an epsilon.
 
 ### 3.4 Missing flattening
 
@@ -213,8 +216,8 @@ Each step is one change, so its effect is readable.
 3. **Labels.** Rebuild from the published `.mat`: keep strictly one-hot
    images without a tip-change score, resolve the row order, merge to the
    paper's four classes. Roughly 10.6k images survive [agent].
-4. **Preprocessing.** Per-line detrend, then unit variance with a relative
-   epsilon.
+4. **Preprocessing.** Per-line detrend, then unit variance (without an
+   additive epsilon in the end, see 3.3).
 5. **A small 2D CNN on full images.** This is the control that separates data
    from architecture. The paper's version reaches 0.963 / 0.856 on its clean
    holdout; on this file the ceiling is unknown because that holdout was not
@@ -260,9 +263,11 @@ Reading it:
   spread between seeds is unknown.
 - The model overfits from epoch 7 on: training loss falls to 0.15 while
   validation loss rises from 0.53 to 0.84. No augmentation is applied at
-  training time. That is the obvious lever if the control should move closer.
-- 0.934 / 0.785 on this test split is now the reference for the sequence
-  model. Run it with `MODEL=transformer` through the same job script.
+  training time. That is the obvious lever if the control should move closer
+  (tried in 3.10: balanced accuracy up by 0.03, AUROC unchanged).
+- 0.934 / 0.785 on this test split was the first reference for the sequence
+  model. The comparison that followed, 3.10, uses a CNN over three seeds and
+  the causal model (`MODEL=sequential`) instead.
 
 Checks on this run:
 
@@ -282,7 +287,8 @@ Checks on this run:
 
 That branch (on GitHub and checked out on the cluster, not merged here) adds
 a per-line `CnnTokenizer` and a `SequentialScanLineEncoder` with a causal
-mask. Two things to fix before comparing it with the control:
+mask. It was abandoned for `CausalLineEncoder` (3.10), which avoids both of
+its faults:
 
 - **The mask is inverted.** `create_causal_mask` sets `true` on and below
   the diagonal. Burn's attention fills scores with the minimum float where
@@ -447,11 +453,13 @@ Reading it:
 
 On this data the causal transformer is the architecture to carry forward:
 on whole scans it is level with the CNN of 3.10, and with splice training
-it follows a change inside a scan, which the CNN cannot by construction. Default from now on: p = 0.75
-when following a change matters, 0.5 when whole-scan accuracy does.
+it follows a change inside a scan, which the CNN cannot by construction.
+Recommended from now on: p = 0.75 when following a change matters, 0.5 when
+whole-scan accuracy does (the flag itself defaults to 0).
 
 Caveats: the caveats of 3.11 hold; splices are not real tip changes. The
-3,328 real tip-change images are the next test. Spread over seeds is not in
+file has 3,328 real tip-change images; those in the validation and test
+chunks, one per scene, are the next test. Spread over seeds is not in
 the summary; the differences between 0.5 and 0.75 are of the size that
 three seeds can mislead about.
 
@@ -512,11 +520,13 @@ second kind, from your own logs or from simulation.
    data. The report's outlook also names step heights and contrast. Both need
    the physical height scale, which per-line unit-variance scaling throws
    away: keep each line's standard deviation (in nanometres, as a logarithm)
-   as an extra input next to the scaled line. A step of known height is then
+   as an extra input next to the scaled line (done as `--amplitude`, 3.10). A
+   step of known height is then
    a calibration feature, and corrugation amplitude is the contrast. I found
    no paper using either as a tip-state input.
 2. **A convolutional front end and a causal model with a loss on every
-   line.** Low to medium effort. One linear projection of a 128-pixel line is
+   line.** Done, see 3.10; the temporal convolution and ROCKET below are
+   still open. One linear projection of a 128-pixel line is
    not shift-invariant, so a lattice shifted by a pixel is a new pattern to
    learn; a 1D convolutional stem fixes that. Gordon's working design was a
    2D CNN over 20 lines followed by an LSTM [read]. Transformers trained from
@@ -532,6 +542,13 @@ second kind, from your own logs or from simulation.
    line-to-line residuals can reset the classifier's history. The nearest
    published idea is a Kalman filter along the slow axis with per-line
    diagnostics, built for reconstruction (Reddy 2026) [abstract].
+   Two things to build in from the start (added 2026-12-14, not tested):
+   - A change is relative to a reference. That can be the earlier part of the
+     same scan, or a frame taken before the tip was treated, fed in first.
+   - Score it as a detector. Set the threshold at a fixed false-alarm rate on
+     scans without a change, and let a miss or an early trigger cost all the
+     lines left in the scan. The median delay of 3.11 and 3.12 counts only
+     the scans where the model switched, so it says nothing about misses.
 4. **Synthetic data with a tip model.** Medium effort, largest upside for
    surface independence. Generate lattices (Choudhary 2021 offers simulated
    images of 716 materials), convolve with a chosen apex (single, double,
@@ -566,6 +583,10 @@ second kind, from your own logs or from simulation.
 
 ### 4.4 On keeping the transformer
 
+Written before 3.8 to 3.12, which have since settled it on this data: the
+causal transformer is the one to carry forward (3.12). The temporal
+convolution has not been run.
+
 Nothing above rules a transformer out. It rules out this input pipeline and
 this benchmark as evidence either way. With a convolutional stem, causal
 masking and per-line loss it is one candidate next to a temporal convolution,
@@ -574,12 +595,9 @@ and the comparison only means something after the steps in 3.7.
 ## 5. Not verified
 
 - The class behind each label index.
-- The soft-label statistics and the "about 10.6k one-hot images" figure: from
-  the agent's partial read of the published file.
 - The leakage figure for Burn's own shuffle; 62 % is from a numpy shuffle
   over the same file.
-- Whether the file contains 90° rotations, and whether `py/mat_to_npz.py`
-  transposes when run on the published `.mat`.
+- Whether the file contains 90° rotations.
 - The absence claims in 4.1, which rest on abstract screening.
 - Everything marked [abstract]. Read the paper before building on it. Barker
   2024 carries the top-ranked direction and has a PDF in the collection, so
@@ -587,8 +605,6 @@ and the comparison only means something after the steps in 3.7.
 - `README.md`, `REFERENCE.md`, `PROGRESS.md` and `EXPERIMENTS.md` said four
   classes and carried estimated scores with no source. On 2026-12-10 the
   first and third were rewritten from this file and the other two removed.
-- What score a correct 2D CNN reaches on this file. Until step 5 of 3.7 runs,
-  the share of the gap owed to the transformer itself is unknown.
 
 ## 6. Sources
 

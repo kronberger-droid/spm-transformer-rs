@@ -1,7 +1,7 @@
 """Cross-check a run's prediction file against the dataset and scikit-learn.
 
 1. Does every row's target equal the class of the image at its position?
-   (The loader runs with several workers; the Rust code pairs positions in
+   (Not for job 980709: until b679be5 the Rust code paired positions in
    dataset order with logits in loader order.)
 2. Do balanced accuracy and macro one-vs-rest AUROC from scikit-learn match
    results.json?

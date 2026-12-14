@@ -1,7 +1,7 @@
 //! Synthetic tip changes: the top of one scan on the bottom of another.
 //!
-//! The dataset has one label per image, so a model trained on it has never
-//! seen the tip change inside a scan. Splicing two test scans at a known line
+//! The dataset has one label per image, so a model trained on whole scans has
+//! never seen the tip change inside one. Splicing two scans at a known line
 //! gives an exact label for every line and lets us measure how many lines a
 //! causal model needs to follow the change.
 //!

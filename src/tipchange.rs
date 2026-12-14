@@ -2,12 +2,13 @@
 //!
 //! The file marks a tip change per image only: the share of labellers who
 //! ticked it, with no line where it happens. `tools/label-tip-changes.html`
-//! takes the JSON written here and records that line, the state before and
-//! after, and a few flags.
+//! takes the JSON written here and records the line of every change, the state
+//! of each segment between them, and a few flags.
 //!
-//! Only validation and test chunks are exported, so no labelled scene has a
-//! near-duplicate in training, and of each run of augmented copies only one
-//! is kept: crops, pans and zooms move the line of the change, so a label on
+//! Only validation and test chunks are exported, so the copies next to a
+//! labelled scene in the file are not in training (a few more distant ones can
+//! be, see `docs/RESEARCH.md` 3.9), and of each run of augmented copies only
+//! one is kept: crops, pans and zooms move the line of the change, so a label on
 //! one copy would not carry over to the others.
 
 use std::{fs::File, io::BufWriter, path::Path};

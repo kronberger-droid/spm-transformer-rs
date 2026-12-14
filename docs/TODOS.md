@@ -3,13 +3,13 @@
 What is done is in [PROGRESS.md](PROGRESS.md); the reasoning behind each
 item is in [RESEARCH.md](RESEARCH.md).
 
-## Real tip changes (RESEARCH 3.13)
+## Real tip changes (to become RESEARCH 3.13)
 
 - [ ] Finish labelling the export in `tools/label-tip-changes.html` and put
       the CSV at `/share/rusty-tip/data/tip_change_labels.csv`.
 - [ ] Score the splice runs on it: `slurm/tipchange_eval.nu` with
-      `JOB_DIRS="splice_1253040 splice_1253115"`, then
-      `nu slurm/summarize_tipchange.nu` over the same directories.
+      `JOB_DIRS="splice_1253040 splice_1253115"`. The job ends with the
+      `summarize_tipchange.nu` tables.
 - [ ] Write the result up as RESEARCH 3.13, with how many changes had both
       states and enough clean lines to enter the splice report.
 
@@ -26,6 +26,7 @@ From RESEARCH 4.3, most of them needing data other than this file:
 
 - [ ] Tip-change detection as its own signal, to reset the history
       (direction 3), compared against what splice training already gives.
+      Score it as a detector, with misses in the delay (RESEARCH 4.3, item 3).
 - [ ] Per-line physical inputs beyond the log amplitude: Fourier amplitude,
       correlation with the previous line, forward/backward residual
       (direction 1).

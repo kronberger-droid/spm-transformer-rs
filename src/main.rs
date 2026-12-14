@@ -171,8 +171,8 @@ struct Args {
     checkpoint_base_dir: String,
 
     /// Do not train. Load the run in this directory (its `config.json` and
-    /// `model.mpk`) and score it on spliced test scans; see `src/splice.rs`.
-    /// Only `--data-path` is taken from the command line.
+    /// `model.mpk`) and score it on spliced scans; see `src/splice.rs`.
+    /// Only `--data-path` and `--splice-split` are taken from the command line.
     #[arg(long)]
     #[serde(default, skip_serializing)]
     splice_eval: Option<PathBuf>,

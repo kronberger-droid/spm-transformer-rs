@@ -1,9 +1,10 @@
 //! The full-image CNN of Gordon 2020, as the control for every other model.
 //!
 //! Layer sizes follow the paper's text and the network schematic in its
-//! supplementary material: a 7x7 stride-2 convolution, then 3x3 convolutions
-//! with 32, 32 | 64, 64 | 128, 128 filters, a 2x2 max pool after each pair,
-//! flatten, dropout, and a dense layer from 6272 features to the classes.
+//! supplementary material: convolutions with 32, 32 | 64, 64 | 128, 128
+//! filters, the first 7x7 with stride 2 and the others 3x3, a 2x2 max pool
+//! after each pair, flatten, dropout, and a dense layer from 6272 features to
+//! the classes.
 //!
 //! Padding is not stated. 6272 = 128 * 7 * 7 is reached from a 128x128 input
 //! only if the first convolution is unpadded and the others keep their size,

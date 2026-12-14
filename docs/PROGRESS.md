@@ -37,8 +37,9 @@ was inverted and whose CLS read-out cannot work causally (RESEARCH 3.9).
 
 Against the CNN, three seeds each (`slurm/compare.nu`): 0.926 against 0.932
 mean AUROC on whole test scans, 0.86 after 16 lines. The random start line
-matters most among its parts (RESEARCH 3.10). The test split has been scored
-by nineteen runs since; variants are chosen on validation.
+matters most among its parts (RESEARCH 3.10). The test split had been scored
+by nineteen runs by then, and every training run since scores it too, so
+variants are chosen on validation.
 
 ## Synthetic tip changes (2026-11)
 
@@ -53,8 +54,8 @@ the cut (RESEARCH 3.11).
 (`76aaba4`, moved to the host in `337ed5d` after a Burn fusion panic on
 CUDA). On validation, p = 0.75 gives 0.66 of the new class 32 lines after the
 cut against 0.26 without splices, at a cost of 0.02 whole-scan AUROC
-(RESEARCH 3.12). Default from here: 0.75 when following a change matters,
-0.5 when whole-scan accuracy does.
+(RESEARCH 3.12). Recommended setting: 0.75 when following a change matters,
+0.5 when whole-scan accuracy does. The flag itself defaults to 0.
 
 ## Real tip changes (in progress)
 

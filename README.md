@@ -7,13 +7,13 @@ individual atoms, asymmetries/dimers, rows, or defects. When the tip changes
 inside a scan, the prediction should follow.
 
 The data and the baseline come from Gordon et al. 2020, "Embedding human
-heuristics in machine learning for probe microscopy"
+heuristics in machine-learning-enabled probe microscopy"
 (doi:10.1088/2632-2153/ab42ec), on their H:Si(100) dataset.
 
 ## Where it stands
 
 - The pipeline follows Gordon 2020: four classes, single-state images only,
-  a split that keeps augmented copies together, per-line flattening, and
+  a split that keeps runs of augmented copies together, per-line flattening, and
   balanced accuracy and class-mean AUROC as metrics. Their full-image CNN is
   the control.
 - The causal scan-line transformer (`--model sequential`) is level with that
@@ -36,9 +36,11 @@ cargo build --release --features cuda
 
 The binary `spm-transformer` reads `data/hsi100.npz` by default
 (`--data-path`). That file is built from the published dataset with
-`py/build_dataset.py` and lives on the cluster, not in the repo. Every option
-can also be set through an environment variable of the same name in capitals
-(`MODEL`, `SPLICE_PROB`, ...); `spm-transformer --help` lists them.
+`py/build_dataset.py` and lives on the cluster, not in the repo. The training
+and data options can also be set through an environment variable of the same
+name in capitals (`MODEL`, `SPLICE_PROB`, ...); `--subsample` and the
+evaluation and export options are flags only. `spm-transformer --help` lists
+them.
 
 ```sh
 # Train. --model is cnn (default), transformer or sequential.
@@ -65,7 +67,8 @@ the export in a browser and downloads the labels as CSV.
 ## Cluster
 
 The jobs in `slurm/` are Nushell scripts for sbatch. They build inside the
-apptainer image and take the checkout from `CODE_DIR`.
+apptainer image and take the checkout from `CODE_DIR`, except `build.nu`,
+which always uses `~/rust/spm-transformer-rs`.
 
 | Script | Does |
 | --- | --- |

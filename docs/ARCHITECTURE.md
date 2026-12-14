@@ -1,7 +1,6 @@
 # Architecture
 
-The state of branch `worktree-splice-training` at `ac8eda8`. One binary,
-`spm-transformer`, runs in four modes chosen by its arguments: training (the
+The code as it stands. One binary, `spm-transformer`, runs in four modes chosen by its arguments: training (the
 default), splice evaluation, tip-change evaluation and the tip-change export.
 The Nushell scripts in `slurm/` start these modes on the cluster.
 
@@ -24,9 +23,9 @@ flowchart TD
         LBL["labels::class_of<br/>6 categories to 4 classes,<br/>single-state images only"]
         SPL["split::assign_chunks<br/>runs of neighbours stay together"]
         PRE["preprocess::flatten_lines<br/>LSQ line removal, unit variance<br/>+ log amplitude per line"]
-        LBL --> SPL --> PRE
+        SPL --> LBL --> PRE
     end
-    NPZ --> LBL
+    NPZ --> SPL
     PRE --> SPLITS["Splits: train / valid / test<br/>+ class weights"]
 
     ARGS{{"main: Args (clap + env)"}}
@@ -67,7 +66,7 @@ flowchart TD
     HTML --> CSV[("tip_change_labels.csv")]
 
     subgraph TEVAL["tip_change_eval (sequential only)"]
-        RP["realchange::parse + select<br/>events with 16 clean lines before, 32 after"]
+        RP["realchange::parse + select<br/>every change; those with 16 clean lines before<br/>and 32 after enter the report"]
         LP["data::load_positions"]
         RREP["realchange::report (same as splice)<br/>+ movement within 8 lines vs baseline"]
         RP --> LP --> PL2["predict_lines"] --> RREP
@@ -77,15 +76,15 @@ flowchart TD
     CKPT --> TEVAL
     NPZ --> SEVAL & TEVAL & EXPORT
 
-    SLURM["slurm/*.nu<br/>splice_train, tipchange_eval,<br/>export_tip_changes, summarize_*"]
+    SLURM["slurm/*.nu<br/>control, compare, splice_train,<br/>tipchange_eval, export_tip_changes"]
     SLURM -.drives.-> ARGS
 ```
 
 All three models implement `model::Classifier`. `forward` gives logits after
 the whole scan; `forward_lines` gives logits after every line and returns
-`None` for models that need the whole scan. That `Option` decides both the
-training loss (every line or the last line only) and which runs the two
-evaluation modes accept: only `CausalLineEncoder` returns `Some`.
+`None` for models that need the whole scan. That `Option` decides the
+training loss: every line, or the last line only. Only `CausalLineEncoder`
+returns `Some`, and the two evaluation modes accept only `sequential` runs.
 
 Splicing lives in `Augment` because it is where an image label `[B]` becomes
 a label per line `[B, L]`, switching class at the cut. It runs on the host:
@@ -125,9 +124,10 @@ above those of this one or are shifted. That is what separates atoms from rows.
 ## The other two models
 
 - `ImageCnn` (`src/cnn.rs`): the full-image CNN of Gordon 2020 and the
-  control for every other model. 7x7 stride-2 convolution, three pairs of
-  3x3 convolutions (32, 64, 128) each followed by a 2x2 max pool, dropout 0.5,
-  dense 6272 to 4.
+  control for every other model. Three pairs of convolutions (32, 64, 128
+  channels), each followed by a 2x2 max pool. The first convolution is 7x7
+  with stride 2, the other five are 3x3. Then dropout 0.5 and a dense layer
+  from 6272 to 4.
 - `ScanLineEncoder` (`src/model.rs`): one linear token per line, a CLS token,
   learned positions and a bidirectional pre-norm encoder (256/8/6). It needs
   the whole scan, so it has no `forward_lines`.

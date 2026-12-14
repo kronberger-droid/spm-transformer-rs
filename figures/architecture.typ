@@ -1,4 +1,4 @@
-// Overview of the line-wise tip-state classifier, branch worktree-splice-training.
+// Overview of the line-wise tip-state classifier.
 // Compile: typst compile figures/architecture.typ (also --format svg for the docs).
 // figures/model.typ puts this page and the internals into one PDF.
 

@@ -22,7 +22,8 @@ on hand-labelled real tip changes (`--tip-change-eval`).
   scored by many runs already; `--splice-split valid` exists for this reason.
 - Compare a model against the CNN control on the same split
   (`--split-seed 42`, `--split-chunk 64`), over several seeds.
-- Cite only literature already in RESEARCH.md section 6.
+- Cite only literature already in RESEARCH.md section 6 or, for the methods
+  the model is built from, in `figures/style.typ`.
 - The dataset `hsi100.npz` lives on the cluster under `/share/rusty-tip/data`,
   not in the repo. Locally, check what compiles and what the tests cover;
   training runs go through `slurm/`.
